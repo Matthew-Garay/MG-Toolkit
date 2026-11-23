@@ -1,6 +1,6 @@
 # Manual de MG Toolkit
 
-**Herramientas de Limpieza y Optimización de Windows** · v1.0 · Creado por **Matthew Garay**
+**Herramientas de Limpieza y Optimización de Windows** · v1.2 · Creado por **Matthew Garay**
 
 Funciona en **Windows 7, 8, 8.1, 10 y 11**.
 
@@ -10,7 +10,10 @@ Funciona en **Windows 7, 8, 8.1, 10 y 11**.
 
 1. Haz doble clic en `MG Toolkit.bat` y pulsa **Sí** cuando Windows pida permiso.
 2. Escribe el **número** de una opción y pulsa `ENTER`.
-3. Al terminar, pulsa `ENTER` para volver al menú. Para salir escribe `0`.
+3. Al terminar, pulsa `ENTER` y vuelves al **menú principal**, también desde los submenús (opciones avanzadas y atajos). Para salir escribe `0`.
+4. Para **cancelar** una tarea larga (CHKDSK, antivirus, DISM…), pulsa `Ctrl+C`: se detiene lo que se estaba ejecutando, los pasos que faltan se saltan y vuelves al menú. El programa no se cierra.
+
+Si algo falla de forma inesperada, el programa muestra el error y vuelve al menú principal en vez de cerrarse. El detalle queda en el log (opción **40**).
 
 Cuando el programa pregunta, responde:
 
@@ -26,6 +29,7 @@ Cuando el programa pregunta, responde:
 
 | Situación | Opciones |
 |---|---|
+| Dejar el equipo perfecto sin estar encima | **100** (arregla, reinicia y sigue solo hasta llegar a 100) |
 | PC lenta | **3** para ver la causa, luego **1** (preguntando) o **2** (automático) |
 | Mantenimiento de un cliente | **2**: lo hace todo solo (30 a 90 min) y entrega un informe |
 | Antes de formatear | **23** archivos → **24** drivers → **37** claves WiFi → **50** clave de Windows → **51** lista de programas |
@@ -47,11 +51,25 @@ Cuando el programa pregunta, responde:
 | Windows Update falla | **29** → reiniciar → **18** |
 | Disco lleno | **57** para ver qué ocupa → **4** → **58** → **7** |
 | Pantallas azules | **3** → **25** → **26** → **33** |
+| Cambio de equipo del cliente | En el viejo **83 → 1**; en el nuevo **83 → 2** |
+| Entregar el equipo al cliente | **84** (hoja de servicio para imprimir o guardar en PDF) |
+| Se apaga o reinicia solo | **82** para ver cuándo y por qué → **55** → **35** |
+| Sin sonido | **76** |
+| Escritorio vacío / "perfil temporal" | **78** (desde otra cuenta de administrador) |
+| Outlook o Teams fallan | **80** → **75** |
+| La Tienda o la Calculadora no abren | **74** |
+| Antes de cambiar BIOS, disco o placa | **65** (guardar la clave de BitLocker) |
+| Pide contraseña una y otra vez (red, Outlook) | **67** |
+| Puerto COM ocupado o USB que no se reconoce | **77** |
+| Quién está conectado a la red | **69** |
+| Conectar `Z:` a una carpeta del servidor | **72** |
 
 ## 3. Las opciones
 
 **Hacer todo (terminan con un informe)**
+- **100** **Dejar al 100%**: revisa, hace el mantenimiento completo, arregla cada pendiente, **reinicia solo y continúa al iniciar sesión** hasta que no quede nada que el software pueda arreglar (máximo 5 rondas). Después de cada reinicio hay 15 segundos para cancelar con la tecla `C`. Si se interrumpe, la opción 100 lo retoma donde se quedó
 - **1** Todo preguntando paso a paso · **2** Todo automático · **3** Solo revisar (no cambia nada)
+- Todos muestran una barra de progreso ("Paso 3 de 12") y terminan con un panel de **antes y después** en colores
 
 **Limpieza**
 - **4** Temporales y basura (solo archivos de más de 1 día)
@@ -113,6 +131,38 @@ Cuando el programa pregunta, responde:
 
 **Información:** **34** datos del equipo · **35** batería · **36** activación · **37** contraseñas WiFi · **50** clave de producto de Windows · **51** lista de programas instalados (se guarda en un archivo) · **55** historial de fallos: pantallas azules con su causa probable, apagados inesperados, errores del disco y programas que se cierran solos · **63** activación de Office (avisa si es una activación no original). Las claves y contraseñas solo se muestran en pantalla, nunca se guardan.
 
+**Herramientas de técnico (nuevas en v1.1)**
+
+*Seguridad*
+- **65** BitLocker: estado de cada disco y su clave de recuperación de 48 números. Puede mostrarla o guardarla en una USB (nunca en el log) y reanudar la protección si está suspendida
+- **66** Escritorio remoto: activarlo (con autenticación a nivel de red y firewall) o desactivarlo. Avisa si la edición es Home
+- **67** Contraseñas guardadas de Windows: lista y borra las que estén mal (carpetas de red, Outlook, Teams)
+- **68** Historial de memorias y discos USB: cuáles se conectaron, la primera y la última vez
+
+*Red*
+- **69** Escanear la red local: IP, nombre, MAC y tipo probable (router, celular, impresora, TV). Tarda menos de 1 minuto
+- **70** Datos de red: IP, máscara, puerta de enlace, DNS, MAC, velocidad, señal WiFi e IP pública. Se pueden copiar al portapapeles
+- **71** Pasar redes WiFi a otro equipo: exportar con contraseñas a una USB e importarlas en el nuevo
+- **72** Unidades de red (`Z:` = `\\SERVIDOR\Carpeta`, con usuario y contraseña) y compartir o dejar de compartir carpetas de este equipo
+
+*Reparación*
+- **73** Arranque de Windows: guarda una copia y reconstruye los archivos de inicio (suspende BitLocker por un reinicio), activa el entorno de recuperación y trae una guía para cuando Windows no arranca
+- **74** Tienda de Microsoft: limpiar su caché, reinstalarla o volver a registrar todas las apps
+- **75** Office: reparación rápida o en línea, Outlook en modo seguro y restablecer su vista
+- **76** Audio: reinicia los servicios de sonido, quita el silencio y sube el volumen si está en cero
+- **77** Dispositivos fantasma: quita los que ya no están conectados (Windows 10 2004 o superior)
+- **78** Perfil temporal: recupera el perfil original `.bak` (guarda una copia del registro antes). Hay que hacerlo desde **otra** cuenta de administrador
+
+*Programas e información*
+- **79** Desinstalar programas: busca por nombre y desinstala con winget o con el desinstalador del programa
+- **80** Caché de Teams y Outlook: no borra correos, chats ni contactos; Teams pedirá iniciar sesión de nuevo
+- **81** BIOS: versión, fecha, número de serie, arranque seguro, TPM y la página de soporte del fabricante
+- **82** Encendidos y apagados de los últimos 30 días, con los inesperados y su posible causa
+
+*Técnico*
+- **83** Migrar a otro equipo: en el viejo guarda en una USB la lista de programas (y su reinstalación con winget), las redes WiFi, impresoras, unidades de red, drivers y archivos; en el nuevo lo restaura todo sin reemplazar archivos existentes
+- **84** Hoja de servicio: con el cliente, el problema, las tareas hechas en la sesión, el estado antes y después y espacio para firmas. Se abre en el navegador para imprimirla o guardarla en PDF
+
 **Otros:** **38** mantenimiento semanal automático · **39** modo simulación · **40** carpeta de informes · **41** opciones avanzadas · **42** este manual · **52** reiniciar en modo seguro, BIOS u opciones avanzadas (y volver a normal) · **53** atajos a 22 herramientas de Windows (dispositivos, eventos, discos, servicios…)
 
 > Si usas el **modo seguro (52)**, el equipo arrancará así cada vez hasta que vuelvas a normal con **52 → 3**. El menú muestra un aviso mientras esté activo.
@@ -121,7 +171,8 @@ Cuando el programa pregunta, responde:
 
 Las opciones **1**, **2** y **3** terminan con un informe que se abre en el navegador y se guarda en `Escritorio\MG Toolkit - Informes`.
 
-- **Puntuación de 0 a 100:** 90 o más = excelente · 75 a 89 = bueno · 50 a 74 = regular · menos de 50 = malo.
+- **Puntuación de 0 a 100:** 90 o más = excelente · 75 a 89 = bueno · 50 a 74 = regular · menos de 50 = malo. Solo cuenta lo que se puede arreglar con software.
+- **Notas y sugerencias** (no bajan la puntuación): hardware, historial de los últimos 30 días (apagados inesperados, pantallas azules), activación, drivers del fabricante, archivo hosts y proxy.
 - **Lo que falta para tener Windows al 100%**, con la solución de cada problema.
 - **Programas que faltan**, con cómo instalarlos.
 
@@ -162,6 +213,11 @@ El programa detecta la versión de Windows y se adapta solo. En las versiones an
 | Entrar a la BIOS / opciones avanzadas (52) | No: pulsa F2, Supr o F8 al encender | Sí |
 | Clave de producto en la BIOS (50) | No (se muestra la instalada) | Sí |
 | Inicio rápido (62) | No existe | Sí |
+| Historial USB (68) | Sin fechas, solo los dispositivos | Con fechas |
+| Reparar la Tienda (74) | No aplica (no hay Tienda) | Sí |
+| Quitar dispositivos fantasma (77) | Solo los muestra en el Administrador de dispositivos | Lo mismo (quitar necesita Windows 10 2004+) |
+| Desinstalar con winget (79), reinstalar programas al migrar (83) | Usa el desinstalador del programa / la lista en texto | Igual |
+| Reconstruir el arranque con BitLocker activo (73) | Suspende BitLocker a mano antes | Sí |
 
 > **Windows 7 y 8 ya no reciben parches de seguridad.** El informe lo marca como problema crítico y recomienda pasar a Windows 11 si el equipo es compatible.
 

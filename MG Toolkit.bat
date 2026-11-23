@@ -30,7 +30,7 @@ $ErrorActionPreference = 'Continue'
 $ProgressPreference    = 'SilentlyContinue'
 $global:AppName   = 'MG Toolkit - Herramientas de Limpieza y Optimizacion de Windows'
 $global:AppAuthor = 'Matthew Garay'
-$global:AppVer    = '1.0'
+$global:AppVer    = '1.2'
 try { $Host.UI.RawUI.WindowTitle = $global:AppName + ' v' + $global:AppVer + ' - por ' + $global:AppAuthor } catch {}
 
 # ---------- Verificacion de privilegios de administrador ----------
@@ -135,6 +135,7 @@ $global:Freed    = [int64]0
 $global:Errors   = 0
 $global:Warnings = 0
 $global:Maint    = ($env:OPT_ARGS -match '--mantenimiento')
+$global:Fix100Resume = ($env:OPT_ARGS -match '--continuar-100')
 if ($global:Maint) { $global:LogDir = Join-Path $env:ProgramData 'MGToolkit\Logs' }
 else { $global:LogDir = Join-Path ([Environment]::GetFolderPath('Desktop')) 'MG Toolkit - Informes' }
 if (-not (Test-Path -LiteralPath $global:LogDir)) { New-Item -ItemType Directory -Path $global:LogDir -Force | Out-Null }
@@ -146,6 +147,33 @@ $global:StepLog  = New-Object System.Collections.ArrayList
 $global:Checks   = New-Object System.Collections.ArrayList
 $global:Missing  = New-Object System.Collections.ArrayList
 $global:LastLive = $null
+$global:Session      = New-Object System.Collections.ArrayList   # tareas hechas en esta sesion (hoja de servicio)
+$global:SessionStart = Get-Date
+$global:Before       = $null
+$global:LastScore    = $null
+$global:GoMain       = $false
+
+# ---------- Ctrl+C cancela solo la tarea en curso (no cierra el programa) ----------
+# Se registra un manejador de Ctrl+C propio: PowerShell sigue vivo, el comando que se estaba
+# ejecutando (DISM, CHKDSK...) se detiene y los pasos que faltan se saltan hasta volver al menu.
+$ctrlCSrc = @'
+using System;
+using System.Runtime.InteropServices;
+public static class MGCtrlC {
+    public delegate bool HandlerRoutine(int ctrlType);
+    [DllImport("kernel32.dll")] static extern bool SetConsoleCtrlHandler(HandlerRoutine h, bool add);
+    static HandlerRoutine keep;
+    public static volatile bool Hit;
+    public static void Install() { keep = new HandlerRoutine(OnCtrl); SetConsoleCtrlHandler(keep, true); }
+    static bool OnCtrl(int t) { if (t == 0 || t == 1) { Hit = true; return true; } return false; }
+}
+'@
+$global:CtrlCOk = $false
+if (-not $global:Maint) {
+    try { if (-not ('MGCtrlC' -as [type])) { Add-Type -TypeDefinition $ctrlCSrc }; [MGCtrlC]::Install(); $global:CtrlCOk = $true } catch {}
+}
+function Test-Cancel { if ($global:CtrlCOk) { return [MGCtrlC]::Hit } return $false }
+function Reset-Cancel { if ($global:CtrlCOk) { [MGCtrlC]::Hit = $false } }
 
 function Write-Log([string]$msg) {
     $line = (Get-Date -Format 'yyyy-MM-dd HH:mm:ss') + '  ' + $msg
@@ -171,8 +199,83 @@ function Write-Section([string]$t) {
     Write-Log ('--- ' + $t + ' ---')
 }
 
+# ---------- Elementos visuales: barra de progreso, recuadros, antes/despues ----------
+# Los bloques se generan en tiempo de ejecucion para que el .bat siga siendo ASCII puro
+$global:BarFull  = [string][char]0x2588
+$global:BarEmpty = [string][char]0x2591
+
+function Get-Bar([double]$pct, [int]$width = 30) {
+    if ($pct -lt 0) { $pct = 0 }; if ($pct -gt 100) { $pct = 100 }
+    $f = [int][math]::Round($width * $pct / 100)
+    return ($global:BarFull * $f) + ($global:BarEmpty * ($width - $f))
+}
+
+# Encabezado de cada paso:   ######.......  40%   Paso 5 de 12
+#                            LIMPIEZA: Borrar temporales
+function Write-StepBar([int]$n, [int]$total, [string]$fase, [string]$text) {
+    $pct = 0; if ($total -gt 0) { $pct = [math]::Round(100 * ($n - 1) / $total) }
+    Write-Host ''
+    Write-Host ('  ' + (Get-Bar $pct 32)) -NoNewline -ForegroundColor Cyan
+    Write-Host ('  {0,3}%' -f $pct) -NoNewline -ForegroundColor White
+    Write-Host ('   Paso ' + $n + ' de ' + $total) -ForegroundColor DarkGray
+    Write-Host ('  ' + $fase.ToUpper() + ': ') -NoNewline -ForegroundColor Magenta
+    Write-Host $text -ForegroundColor White
+    Write-Log ('[PASO ' + $n + '/' + $total + '] ' + $fase + ': ' + $text)
+}
+
+function Write-Box([string[]]$lines, [string]$color = 'Cyan', [int]$width = 84) {
+    $edge = '  +' + ('-' * ($width - 2)) + '+'
+    Write-Host $edge -ForegroundColor $color
+    foreach ($l in $lines) {
+        $t = [string]$l; if ($t.Length -gt ($width - 4)) { $t = $t.Substring(0, $width - 4) }
+        Write-Host '  | ' -NoNewline -ForegroundColor $color
+        Write-Host $t.PadRight($width - 4) -NoNewline
+        Write-Host '|' -ForegroundColor $color
+    }
+    Write-Host $edge -ForegroundColor $color
+}
+
+# Puntuacion grande con barra de color
+function Write-ScoreBar([int]$score, [string]$title = 'ESTADO DE WINDOWS') {
+    $label = Get-ScoreLabel $score
+    $col = 'Green'; if ($score -lt 90) { $col = 'Yellow' }; if ($score -lt 50) { $col = 'Red' }
+    Write-Host ''
+    Write-Host ('  ' + $title + '   ') -NoNewline -ForegroundColor White
+    Write-Host ((Get-Bar $score 40) + '  ') -NoNewline -ForegroundColor $col
+    Write-Host ('{0} / 100  ({1})' -f $score, $label) -ForegroundColor $col
+}
+
+# Tabla antes / despues. Cada fila: @{ N = 'Concepto'; A = 'antes'; D = 'despues'; M = 1 (mejor) / 0 (igual) / -1 (peor) }
+function Write-BeforeAfter([array]$rows) {
+    $line = '  +' + ('-' * 32) + '+' + ('-' * 18) + '+' + ('-' * 18) + '+'
+    Write-Host $line -ForegroundColor DarkCyan
+    Write-Host '  | ' -NoNewline -ForegroundColor DarkCyan; Write-Host ('{0,-31}' -f 'ANTES Y DESPUES') -NoNewline -ForegroundColor White
+    Write-Host '| ' -NoNewline -ForegroundColor DarkCyan; Write-Host ('{0,-17}' -f 'Antes') -NoNewline -ForegroundColor Gray
+    Write-Host '| ' -NoNewline -ForegroundColor DarkCyan; Write-Host ('{0,-17}' -f 'Despues') -NoNewline -ForegroundColor Gray
+    Write-Host '|' -ForegroundColor DarkCyan
+    Write-Host $line -ForegroundColor DarkCyan
+    foreach ($r in $rows) {
+        $col = 'White'; $mark = '  '
+        if ($r.M -gt 0) { $col = 'Green'; $mark = '+ ' } elseif ($r.M -lt 0) { $col = 'Red'; $mark = '- ' }
+        $a = [string]$r.A; if ($a.Length -gt 16) { $a = $a.Substring(0, 16) }
+        $d = $mark + [string]$r.D; if ($d.Length -gt 16) { $d = $d.Substring(0, 16) }
+        Write-Host '  | ' -NoNewline -ForegroundColor DarkCyan; Write-Host ('{0,-31}' -f $r.N) -NoNewline
+        Write-Host '| ' -NoNewline -ForegroundColor DarkCyan; Write-Host ('{0,-17}' -f $a) -NoNewline -ForegroundColor Gray
+        Write-Host '| ' -NoNewline -ForegroundColor DarkCyan; Write-Host ('{0,-17}' -f $d) -NoNewline -ForegroundColor $col
+        Write-Host '|' -ForegroundColor DarkCyan
+    }
+    Write-Host $line -ForegroundColor DarkCyan
+}
+
+function Compare-Num([double]$before, [double]$after, [bool]$higherIsBetter = $true, [double]$tolerance = 0) {
+    if ([math]::Abs($after - $before) -le $tolerance) { return 0 }
+    if (($after -gt $before) -eq $higherIsBetter) { return 1 }
+    return -1
+}
+
 # $risky = $true: accion delicada, se pregunta siempre aunque se haya elegido "si a todo"
 function Confirm-Action([string]$q, [bool]$autoAnswer = $false, [bool]$risky = $false) {
+    if (Test-Cancel) { return $false }
     if ($global:Auto) {
         $txt = 'NO'; if ($autoAnswer) { $txt = 'SI' }
         Write-Host ('  ' + $q + ' -> [automatico: ' + $txt + ']') -ForegroundColor DarkGray
@@ -188,6 +291,7 @@ function Confirm-Action([string]$q, [bool]$autoAnswer = $false, [bool]$risky = $
     if ($risky) { $opts = '(S = si / N = no)' }
     while ($true) {
         $r = Read-Host ('  ' + $q + ' ' + $opts)
+        if (Test-Cancel) { return $false }
         if (-not $risky -and $r -match '^\s*[tT]') {
             $global:YesAll = $true
             Write-Host '  OK: se hara todo lo que queda sin volver a preguntar (salvo acciones delicadas).' -ForegroundColor Green
@@ -214,6 +318,7 @@ function Set-Reg([string]$path, [string]$name, $value, [string]$type = 'DWord') 
 
 # Ejecuta un paso: respeta el modo simulacion, captura errores y escribe en el log
 function Step([string]$desc, [scriptblock]$action) {
+    if (Test-Cancel) { Write-Log ('[CANCELADO] ' + $desc); return }
     if ($global:DryRun) {
         Write-Host ('  [SIM] ' + $desc) -ForegroundColor DarkYellow
         Write-Log ('[SIMULACION] ' + $desc)
@@ -251,6 +356,7 @@ function Step([string]$desc, [scriptblock]$action) {
 # Ejecuta un programa mostrando su salida en pantalla (DISM, SFC, CHKDSK...)
 function Invoke-Live([string]$desc, [string]$exe, [string]$arguments) {
     $global:LastLive = $null
+    if (Test-Cancel) { $global:LastLive = -1; Write-Log ('[CANCELADO] ' + $desc); return }
     if ($global:DryRun) {
         Write-Host ('  [SIM] ' + $desc + '  ->  ' + $exe + ' ' + $arguments) -ForegroundColor DarkYellow
         Write-Log ('[SIMULACION] ' + $desc + ' : ' + $exe + ' ' + $arguments)
@@ -261,7 +367,8 @@ function Invoke-Live([string]$desc, [string]$exe, [string]$arguments) {
     try {
         $p = Start-Process -FilePath $exe -ArgumentList $arguments -NoNewWindow -Wait -PassThru
         $global:LastLive = $p.ExitCode
-        if ($p.ExitCode -eq 0) { Write-Log ('[OK] ' + $desc); Add-Result 'OK' $desc '' }
+        if (Test-Cancel) { Write-Host '     Cancelado con Ctrl+C.' -ForegroundColor Yellow; Write-Log ('[CANCELADO] ' + $desc) }
+        elseif ($p.ExitCode -eq 0) { Write-Log ('[OK] ' + $desc); Add-Result 'OK' $desc '' }
         else {
             $global:Warnings++
             Write-Host ('     Termino con codigo ' + $p.ExitCode + ' (revisa el mensaje de arriba)') -ForegroundColor Yellow
@@ -280,6 +387,7 @@ function Invoke-Live([string]$desc, [string]$exe, [string]$arguments) {
 # Borra el contenido de carpetas (acepta comodines) y cuenta el espacio liberado
 # $olderDays > 0: solo borra archivos sin modificar en esos dias (no toca lo que un programa esta usando ahora)
 function Clear-Folder([string]$desc, [string[]]$paths, [string]$filter = '*', [int]$olderDays = 0, [switch]$NoRecurse) {
+    if (Test-Cancel) { Write-Log ('[CANCELADO] ' + $desc); return }
     $roots = @()
     foreach ($p in $paths) {
         foreach ($r in @(Resolve-Path -Path $p -ErrorAction SilentlyContinue)) { $roots += $r.ProviderPath }
@@ -306,6 +414,7 @@ function Clear-Folder([string]$desc, [string[]]$paths, [string]$filter = '*', [i
 
     $freed = [int64]0; $fail = 0
     foreach ($f in $files) {
+        if (Test-Cancel) { break }
         try { $len = $f.Length; Remove-Item -LiteralPath $f.FullName -Force -ErrorAction Stop; $freed += $len }
         catch { $fail++ }
     }
@@ -1175,14 +1284,62 @@ function Preset-Guided {
         @{ F = 'Actualizaciones'; N = 'Instalar actualizaciones de Windows';                          A = { X-WindowsUpdate } },
         @{ F = 'Actualizaciones'; N = 'Actualizar todos los programas (winget)';                      A = { X-Winget } }
     )
-    $fase = ''; $num = 0
+    $num = 0
     foreach ($s in $steps) {
         $num++
-        if ($s.F -ne $fase) { $fase = $s.F; Write-Host ''; Write-Host ('>>> ' + $fase.ToUpper()) -ForegroundColor Magenta }
-        if (Confirm-Action ('[' + $num + '/' + $steps.Count + '] ' + $s.N + '?')) { & $s.A }
+        if (Test-Cancel) { break }
+        Write-StepBar $num $steps.Count $s.F $s.N
+        if (Confirm-Action ('Hacer este paso?')) { & $s.A }
         else { Write-Host '     (omitido)' -ForegroundColor DarkGray; Write-Log ('[OMITIDO] ' + $s.N) }
     }
     Complete-Run
+}
+
+# Ejecuta una lista de pasos @{ F = fase; N = nombre; A = { accion } } con la barra de progreso
+function Invoke-Steps([array]$steps) {
+    $num = 0
+    foreach ($s in $steps) {
+        $num++
+        if (Test-Cancel) { break }
+        Write-StepBar $num $steps.Count $s.F $s.N
+        & $s.A
+    }
+    if (-not (Test-Cancel)) {
+        Write-Host ''
+        Write-Host ('  ' + (Get-Bar 100 32)) -NoNewline -ForegroundColor Green
+        Write-Host '  100%   Listo' -ForegroundColor Green
+    }
+}
+
+# Resumen final: puntuacion, antes y despues con colores, y lo que queda
+function Show-FinalSummary([string]$title) {
+    $r = $global:Results
+    $rows = @()
+    if ($r.ContainsKey('LibreAntes') -and $r.ContainsKey('LibreDespues')) {
+        $rows += @{ N = ('Espacio libre en ' + $env:SystemDrive); A = (Format-Size $r['LibreAntes']); D = (Format-Size $r['LibreDespues']); M = (Compare-Num $r['LibreAntes'] $r['LibreDespues'] $true 50MB) }
+    }
+    if ($r.ContainsKey('RamAntes') -and $r.ContainsKey('RamDespues')) {
+        $rows += @{ N = 'RAM libre'; A = ([string]$r['RamAntes'] + ' GB'); D = ([string]$r['RamDespues'] + ' GB'); M = (Compare-Num $r['RamAntes'] $r['RamDespues'] $true 0.5) }
+    }
+    if ($r.ContainsKey('ScoreAntes') -and $null -ne $global:LastScore) {
+        $rows += @{ N = 'Puntuacion de Windows'; A = ([string]$r['ScoreAntes'] + ' / 100'); D = ([string]$global:LastScore + ' / 100'); M = (Compare-Num $r['ScoreAntes'] $global:LastScore) }
+    }
+    if ($r.ContainsKey('PendAntes')) {
+        $pd = @(Get-FixablePending).Count
+        $rows += @{ N = 'Pendientes arreglables'; A = [string]$r['PendAntes']; D = [string]$pd; M = (Compare-Num $r['PendAntes'] $pd $false) }
+    }
+    $okN = @($global:StepLog | Where-Object { $_.Estado -eq 'OK' }).Count
+    $avN = @($global:StepLog | Where-Object { $_.Estado -eq 'AVISO' }).Count
+    $erN = @($global:StepLog | Where-Object { $_.Estado -eq 'ERROR' }).Count
+    Write-Host ''
+    Write-Host ('  ===== ' + $title.ToUpper() + ' =====') -ForegroundColor Green
+    if ($null -ne $global:LastScore) { Write-ScoreBar $global:LastScore }
+    Write-Host ''
+    if ($rows.Count -gt 0) { Write-BeforeAfter $rows }
+    Write-Host ('  Pasos: ' + $okN + ' correctos   ') -NoNewline -ForegroundColor Green
+    Write-Host ($avN.ToString() + ' con aviso   ') -NoNewline -ForegroundColor Yellow
+    Write-Host ($erN.ToString() + ' con error') -ForegroundColor Red
+    if ($r.ContainsKey('Inicio')) { Write-Host ('  Duracion: ' + ((Get-Date) - $r['Inicio']).ToString('hh\:mm\:ss')) -ForegroundColor DarkGray }
 }
 
 # Cierre comun: informe final, instalar lo que falta y ofrecer reinicio
@@ -1191,6 +1348,9 @@ function Complete-Run {
     $global:Results['RamDespues']   = (Get-RamStatus).Libre
     New-Report
     Install-Missing
+    Show-FinalSummary 'Mantenimiento terminado'
+    $left = @(Get-FixablePending).Count
+    if ($left -gt 0) { Write-Host ('  Quedan ' + $left + ' pendiente(s) que se pueden arreglar: usa la opcion 100 (Dejar al 100%) para terminarlos solo, con reinicios incluidos.') -ForegroundColor Yellow }
     if (-not $global:DryRun -and (Confirm-Action 'Reiniciar el equipo ahora para terminar de aplicar todo? (en 60 segundos)' $false $true)) {
         shutdown /r /t 60 /c "Reinicio de MG Toolkit. Para cancelar: shutdown /a"
         Write-Host '  El equipo se reiniciara en 60 segundos. Para cancelar escribe: shutdown /a' -ForegroundColor Yellow
@@ -1279,9 +1439,40 @@ function Get-SevRank([string]$s) {
     switch ($s) { 'CRITICO' { return 0 } 'ATENCION' { return 1 } 'INFO' { return 2 } default { return 3 } }
 }
 
-function Add-Check([string]$cat, [string]$item, [string]$status, [string]$detail, [string]$rec = '') {
-    [void]$global:Checks.Add((New-Object PSObject -Property @{ Categoria = $cat; Elemento = $item; Estado = $status; Detalle = $detail; Recomendacion = $rec }))
+# Lo que NO cuenta para la puntuacion: hardware, historial y cosas que necesitan al tecnico o al fabricante
+$global:NoteItems = @('Version de Windows', 'Compatibilidad con Windows 11', 'Activacion', 'Virus (30 dias)', 'Archivo hosts', 'Proxy',
+    'Memoria RAM', 'Salud del disco', 'Disco de Windows', 'Desgaste del SSD', 'Temperatura del disco', 'Tipo de disco', 'Bateria',
+    'Driver de video', 'BIOS / UEFI', 'Pantallas azules (30 dias)', 'Apagados inesperados (30 dias)', 'Errores de disco (30 dias)',
+    'Errores de hardware WHEA (30 dias)', 'Programas que se cierran solos', 'Programas al inicio', 'winget (instalador de programas)')
+
+function Get-CheckKind([string]$item, [string]$status) {
+    if ($global:NoteItems -contains $item) { return 'Nota' }
+    if ($item -eq 'Internet' -and $status -eq 'CRITICO') { return 'Nota' }   # sin conexion: cable, WiFi o router
+    return 'Arreglable'
 }
+
+function Add-Check([string]$cat, [string]$item, [string]$status, [string]$detail, [string]$rec = '') {
+    [void]$global:Checks.Add((New-Object PSObject -Property @{ Categoria = $cat; Elemento = $item; Estado = $status; Detalle = $detail; Recomendacion = $rec; Tipo = (Get-CheckKind $item $status) }))
+}
+
+# Puntuacion 0-100: solo cuenta lo que se puede arreglar
+function Get-Score {
+    $fix = @($global:Checks | Where-Object { $_.Tipo -eq 'Arreglable' })
+    $crit = @($fix | Where-Object { $_.Estado -eq 'CRITICO' }).Count
+    $warn = @($fix | Where-Object { $_.Estado -eq 'ATENCION' }).Count
+    return [math]::Max(0, 100 - 12 * $crit - 4 * $warn)
+}
+
+function Get-ScoreLabel([int]$score) {
+    if ($score -eq 100) { return 'Perfecto' }
+    if ($score -ge 90) { return 'Excelente' }
+    if ($score -ge 75) { return 'Bueno' }
+    if ($score -ge 50) { return 'Regular' }
+    return 'Malo'
+}
+
+function Get-FixablePending { return @($global:Checks | Where-Object { $_.Tipo -eq 'Arreglable' -and ($_.Estado -eq 'CRITICO' -or $_.Estado -eq 'ATENCION') }) }
+function Get-Notes { return @($global:Checks | Where-Object { $_.Tipo -eq 'Nota' -and $_.Estado -ne 'OK' }) }
 
 function Add-Missing([string]$name, [string]$id, [string]$rec) {
     [void]$global:Missing.Add((New-Object PSObject -Property @{ Nombre = $name; Id = $id; Rec = $rec }))
@@ -1379,7 +1570,7 @@ function Get-Diagnostics {
 
     $rp = @(Get-ComputerRestorePoint -ErrorAction SilentlyContinue)
     if ($rp.Count -gt 0) { Add-Check 'Windows' 'Puntos de restauracion' 'OK' ([string]$rp.Count + ' punto(s) disponibles') }
-    else { Add-Check 'Windows' 'Puntos de restauracion' 'ATENCION' 'No hay puntos de restauracion' 'Activar Proteccion del sistema en C: y crear un punto (menu Extras).' }
+    else { Add-Check 'Windows' 'Puntos de restauracion' 'ATENCION' 'No hay puntos de restauracion' 'Crear un punto de restauracion (opcion 22): activa la Proteccion del sistema en C:.' }
 
     # ------------------------- SEGURIDAD -------------------------
     $avList = @()
@@ -1479,7 +1670,7 @@ function Get-Diagnostics {
     }
     if ($other.Count -gt 0) {
         $d = (($other | ForEach-Object { $_.Name + ' (codigo ' + $_.ConfigManagerErrorCode + ')' }) -join '; ')
-        Add-Check 'Drivers' 'Dispositivos con error' 'ATENCION' $d 'Revisar en el Administrador de dispositivos y reinstalar el driver.'
+        Add-Check 'Drivers' 'Dispositivos con error' 'ATENCION' $d 'Reiniciar el equipo; si sigue, reinstalar el driver (opcion 56 muestra cual falla).'
     }
     if ($bad.Count -eq 0) { Add-Check 'Drivers' 'Dispositivos' 'OK' 'Todos los dispositivos tienen driver y funcionan' }
 
@@ -1539,30 +1730,27 @@ function Get-Diagnostics {
     if ($global:Results.ContainsKey('CHKDSK')) {
         if ($global:Results['CHKDSK_Programado']) { Add-Check 'Estabilidad' 'Sistema de archivos (CHKDSK)' 'ATENCION' 'Se encontraron errores; reparacion programada' 'Reiniciar y dejar que CHKDSK termine (puede tardar).' }
         elseif ($global:Results['CHKDSK'] -le 2) { Add-Check 'Estabilidad' 'Sistema de archivos (CHKDSK)' 'OK' 'Sin errores' }
-        else { Add-Check 'Estabilidad' 'Sistema de archivos (CHKDSK)' 'ATENCION' ('CHKDSK termino con codigo ' + $global:Results['CHKDSK']) 'Programar chkdsk /f /r (Modulo 3).' }
+        else { Add-Check 'Estabilidad' 'Sistema de archivos (CHKDSK)' 'ATENCION' ('CHKDSK termino con codigo ' + $global:Results['CHKDSK']) 'Programar la reparacion completa con la opcion 26.' }
     }
 
     # ------------------------- RENDIMIENTO -------------------------
     $plan = (powercfg /getactivescheme | Out-String).Trim()
     $planName = $plan; if ($plan -match '\((.+)\)') { $planName = $matches[1] }
-    if ($planName -match 'ahorro|saver') { Add-Check 'Rendimiento' 'Plan de energia' 'ATENCION' $planName 'El modo ahorro limita el procesador: usar Modulo 4 > Maximo rendimiento.' }
+    if ($planName -match 'ahorro|saver') { Add-Check 'Rendimiento' 'Plan de energia' 'ATENCION' $planName 'El modo ahorro limita el procesador: usar la opcion 10 (maximo rendimiento).' }
     else { Add-Check 'Rendimiento' 'Plan de energia' 'OK' $planName }
     $st = @(Get-StartupEntries | Where-Object { $_.Estado -eq 'Activo' }).Count
-    if ($st -gt 10) { Add-Check 'Rendimiento' 'Programas al inicio' 'ATENCION' ([string]$st + ' programas arrancan con Windows') 'Desactivar los innecesarios (Modulo 4 > Administrador de inicio).' }
+    if ($st -gt 10) { Add-Check 'Rendimiento' 'Programas al inicio' 'ATENCION' ([string]$st + ' programas arrancan con Windows') 'Desactivar los innecesarios con la opcion 12.' }
     else { Add-Check 'Rendimiento' 'Programas al inicio' 'OK' ([string]$st + ' programas arrancan con Windows') }
 
     # ------------------------- INTERNET -------------------------
     $ping = Test-Connection -ComputerName 1.1.1.1 -Count 2 -Quiet -ErrorAction SilentlyContinue
     $dns = Test-DnsName 'www.microsoft.com'
     if ($dns)      { Add-Check 'Red' 'Internet' 'OK' 'Conexion y DNS funcionando' }
-    elseif ($ping) { Add-Check 'Red' 'Internet' 'ATENCION' 'Hay conexion pero el DNS falla' 'Usar Modulo 3 > Restaurar la pila de red, o configurar DNS 1.1.1.1 / 8.8.8.8.' }
-    else           { Add-Check 'Red' 'Internet' 'CRITICO' 'Sin conexion a internet' 'Revisar cable/WiFi/router; luego Modulo 3 > Restaurar la pila de red.' }
+    elseif ($ping) { Add-Check 'Red' 'Internet' 'ATENCION' 'Hay conexion pero el DNS falla' 'Reparar la red con la opcion 28, o cambiar el DNS con la opcion 44.' }
+    else           { Add-Check 'Red' 'Internet' 'CRITICO' 'Sin conexion a internet' 'Revisar cable, WiFi y router; luego reparar la red con la opcion 28.' }
 
     # ------------------------- PROGRAMAS ESENCIALES -------------------------
-    $apps = @(Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\*',
-                               'HKLM:\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall\*',
-                               'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\*' -ErrorAction SilentlyContinue |
-              Where-Object { $_.DisplayName } | ForEach-Object { [string]$_.DisplayName })
+    $apps = @(Get-InstalledProgramNames)
     $is64 = $global:Is64
     $vcRx = 'Visual C\+\+ (20(15|17|19|22)|v14)'
     $vc64 = ((Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\VisualStudio\14.0\VC\Runtimes\x64' -ErrorAction SilentlyContinue).Installed -eq 1) -or (@($apps | Where-Object { $_ -match ($vcRx + '.*x64') }).Count -gt 0)
@@ -1614,9 +1802,10 @@ function Write-HtmlReport([int]$score, [string]$label) {
     $gpu  = (Get-CimInstance Win32_VideoController | ForEach-Object { $_.Name }) -join ', '
     $bios = Get-CimInstance Win32_BIOS
     $col = '#1a7f37'; if ($score -lt 80) { $col = '#9a6700' }; if ($score -lt 50) { $col = '#cf222e' }
-    $crit = @($global:Checks | Where-Object { $_.Estado -eq 'CRITICO' }).Count
-    $warn = @($global:Checks | Where-Object { $_.Estado -eq 'ATENCION' }).Count
-    $sorted = @($global:Checks | Sort-Object -Property @{ Expression = { Get-SevRank $_.Estado } }, Categoria)
+    $crit = @($global:Checks | Where-Object { $_.Tipo -eq 'Arreglable' -and $_.Estado -eq 'CRITICO' }).Count
+    $warn = @($global:Checks | Where-Object { $_.Tipo -eq 'Arreglable' -and $_.Estado -eq 'ATENCION' }).Count
+    $nNotes = @($global:Checks | Where-Object { $_.Tipo -eq 'Nota' -and $_.Estado -ne 'OK' }).Count
+    $sorted =@($global:Checks | Sort-Object -Property @{ Expression = { Get-SevRank $_.Estado } }, Categoria)
     $todo = @($sorted | Where-Object { $_.Estado -ne 'OK' })
     $css = @'
 body{font-family:'Segoe UI',Arial,sans-serif;background:#f4f5f7;color:#1f2328;margin:0;padding:24px 16px}
@@ -1648,7 +1837,7 @@ code{background:#f6f8fa;border:1px solid #d0d7de;padding:1px 6px;border-radius:4
     & $add ('<h1>Informe de mantenimiento: ' + (Enc-Html $env:COMPUTERNAME) + '</h1>')
     & $add ('<p class="sub">' + (Enc-Html ($cs.Manufacturer + ' ' + $cs.Model)) + ' &middot; ' + (Get-Date -Format 'dd/MM/yyyy HH:mm') + '</p>')
     & $add ('<div class="top"><div><div class="score">' + $score + '<small> / 100</small></div><div class="bar"><div style="width:' + $score + '%"></div></div></div>')
-    & $add ('<div><b>Estado de Windows: ' + $label + '</b><br>' + $crit + ' problema(s) critico(s) &middot; ' + $warn + ' punto(s) de atencion &middot; ' + @($global:Missing).Count + ' herramienta(s) faltante(s)</div></div>')
+    & $add ('<div><b>Estado de Windows: ' + $label + '</b><br>' + $crit + ' problema(s) critico(s) &middot; ' + $warn + ' punto(s) de atencion &middot; ' + $nNotes + ' nota(s) que no cuentan &middot; ' + @($global:Missing).Count + ' herramienta(s) faltante(s)</div></div>')
 
     if ($global:Results.ContainsKey('Inicio')) {
         $okN  = @($global:StepLog | Where-Object { $_.Estado -eq 'OK' }).Count
@@ -1666,13 +1855,21 @@ code{background:#f6f8fa;border:1px solid #d0d7de;padding:1px 6px;border-radius:4
         & $add '</table>'
     }
 
+    $fixL  = @($todo | Where-Object { $_.Tipo -eq 'Arreglable' -and $_.Estado -ne 'INFO' })
+    $noteL = @($todo | Where-Object { $_.Tipo -eq 'Nota' -or $_.Estado -eq 'INFO' })
+    $rowFn = { param($c) & $add ('<tr><td><span class="b ' + $c.Estado + '">' + $c.Estado + '</span></td><td>' + (Enc-Html $c.Categoria) + '</td><td><b>' + (Enc-Html $c.Elemento) + ':</b> ' + (Enc-Html $c.Detalle) + '<div class="rec">&#10148; ' + (Enc-Html $c.Recomendacion) + '</div></td></tr>') }
     & $add '<h2>Lo que falta para tener Windows al 100%</h2>'
-    if ($todo.Count -eq 0) { & $add '<div class="ok100">Nada. Windows esta al 100%.</div>' }
+    if ($fixL.Count -eq 0) { & $add '<div class="ok100">Nada. Todo lo que se puede arreglar esta en orden.</div>' }
     else {
+        & $add '<p class="sub">MG Toolkit puede arreglar todo esto solo con la opcion <b>100 (Dejar al 100%)</b>.</p>'
         & $add '<table><tr><th>Estado</th><th>Area</th><th>Problema y solucion</th></tr>'
-        foreach ($c in $todo) {
-            & $add ('<tr><td><span class="b ' + $c.Estado + '">' + $c.Estado + '</span></td><td>' + (Enc-Html $c.Categoria) + '</td><td><b>' + (Enc-Html $c.Elemento) + ':</b> ' + (Enc-Html $c.Detalle) + '<div class="rec">&#10148; ' + (Enc-Html $c.Recomendacion) + '</div></td></tr>')
-        }
+        foreach ($c in $fixL) { & $rowFn $c }
+        & $add '</table>'
+    }
+    if ($noteL.Count -gt 0) {
+        & $add '<h2>Notas y sugerencias</h2><p class="sub">Hardware, historial de los ultimos 30 dias o cosas que necesita revisar el tecnico. No bajan la puntuacion.</p>'
+        & $add '<table><tr><th>Estado</th><th>Area</th><th>Detalle y recomendacion</th></tr>'
+        foreach ($c in $noteL) { & $rowFn $c }
         & $add '</table>'
     }
 
@@ -1714,35 +1911,47 @@ code{background:#f6f8fa;border:1px solid #d0d7de;padding:1px 6px;border-radius:4
     return $path
 }
 
+function Write-CheckList([array]$list) {
+    foreach ($c in $list) {
+        $cc = 'Cyan'; $tag = ' INFO '
+        if ($c.Estado -eq 'CRITICO') { $cc = 'Red'; $tag = 'CRITICO' } elseif ($c.Estado -eq 'ATENCION') { $cc = 'Yellow'; $tag = 'ATENCION' }
+        Write-Host ('   {0,-9}' -f $tag) -NoNewline -ForegroundColor $cc
+        Write-Host ($c.Elemento + ': ') -NoNewline -ForegroundColor White
+        Write-Host $c.Detalle -ForegroundColor Gray
+        if ($c.Recomendacion) { Write-Host ('             -> ' + $c.Recomendacion) -ForegroundColor DarkGray }
+    }
+}
+
+# Resumen en pantalla del diagnostico: puntuacion, lo arreglable y las notas por separado
+function Show-DiagnosticSummary([int]$score) {
+    $byRank = @{ Expression = { Get-SevRank $_.Estado } }
+    $fix   = @(Get-FixablePending | Sort-Object -Property $byRank)
+    $notes = @($global:Checks | Where-Object { $_.Estado -ne 'OK' -and ($_.Tipo -eq 'Nota' -or $_.Estado -eq 'INFO') } | Sort-Object -Property $byRank)
+    $okN   = @($global:Checks | Where-Object { $_.Estado -eq 'OK' }).Count
+    Write-ScoreBar $score
+    Write-Host ('  ' + $okN + ' revisiones correctas  |  ' + $fix.Count + ' pendiente(s) que se pueden arreglar  |  ' + $notes.Count + ' nota(s)') -ForegroundColor DarkGray
+    Write-Host ''
+    if ($fix.Count -eq 0) { Write-Host '  TODO LO QUE EL PROGRAMA PUEDE ARREGLAR ESTA EN ORDEN.' -ForegroundColor Green }
+    else {
+        Write-Host '  PENDIENTES QUE SE PUEDEN ARREGLAR  (la opcion 100 los arregla sola):' -ForegroundColor Yellow
+        Write-CheckList $fix
+    }
+    if ($notes.Count -gt 0) {
+        Write-Host ''
+        Write-Host '  NOTAS Y SUGERENCIAS  (hardware, historial o requieren al tecnico; NO bajan la puntuacion):' -ForegroundColor Cyan
+        Write-CheckList $notes
+    }
+}
+
 function New-Report {
     Write-Section 'Diagnostico final e informe'
     Get-Diagnostics
-    $crit = @($global:Checks | Where-Object { $_.Estado -eq 'CRITICO' }).Count
-    $warn = @($global:Checks | Where-Object { $_.Estado -eq 'ATENCION' }).Count
-    $score = [math]::Max(0, 100 - 12 * $crit - 4 * $warn)
-    $label = 'Malo'
-    if ($score -ge 50) { $label = 'Regular' }
-    if ($score -ge 75) { $label = 'Bueno' }
-    if ($score -ge 90) { $label = 'Excelente' }
-    if ($score -eq 100) { $label = 'Perfecto' }
-    $color = 'Green'; if ($score -lt 80) { $color = 'Yellow' }; if ($score -lt 50) { $color = 'Red' }
-
-    Write-Host ''
-    Write-Host '=================================================================' -ForegroundColor $color
-    Write-Host ('            ESTADO DE WINDOWS:  {0} / 100   ({1})' -f $score, $label) -ForegroundColor $color
-    Write-Host '=================================================================' -ForegroundColor $color
-    $todo = @($global:Checks | Where-Object { $_.Estado -ne 'OK' } | Sort-Object -Property @{ Expression = { Get-SevRank $_.Estado } })
-    if ($todo.Count -eq 0) { Write-Host '  No falta nada: Windows esta al 100%.' -ForegroundColor Green }
-    else {
-        Write-Host '  LO QUE FALTA PARA TENER WINDOWS AL 100%:' -ForegroundColor White
-        foreach ($c in $todo) {
-            $cc = 'Cyan'; if ($c.Estado -eq 'CRITICO') { $cc = 'Red' } elseif ($c.Estado -eq 'ATENCION') { $cc = 'Yellow' }
-            Write-Host ('  [{0}] {1}: {2}' -f $c.Estado, $c.Elemento, $c.Detalle) -ForegroundColor $cc
-            if ($c.Recomendacion) { Write-Host ('        -> ' + $c.Recomendacion) -ForegroundColor Gray }
-        }
-    }
+    $score = Get-Score
+    $label = Get-ScoreLabel $score
+    $global:LastScore = $score
+    Show-DiagnosticSummary $score
     Write-Log ('PUNTUACION FINAL: ' + $score + '/100 (' + $label + ')')
-    foreach ($c in $global:Checks) { Write-Log ('[' + $c.Estado + '] ' + $c.Categoria + ' / ' + $c.Elemento + ': ' + $c.Detalle) }
+    foreach ($c in $global:Checks) { Write-Log ('[' + $c.Estado + '] [' + $c.Tipo + '] ' + $c.Categoria + ' / ' + $c.Elemento + ': ' + $c.Detalle) }
 
     $path = Write-HtmlReport $score $label
     Write-Host ''
@@ -1761,11 +1970,7 @@ function Install-Missing {
     Write-Host ''
     Write-Host '  Herramientas que faltan y se pueden instalar ahora:' -ForegroundColor Cyan
     foreach ($m in $inst) { Write-Host ('   - ' + $m.Nombre) }
-    if (Confirm-Action 'Instalar ahora todas las herramientas que faltan?') {
-        foreach ($m in $inst) {
-            Invoke-Live ('Instalar ' + $m.Nombre) 'winget' ('install --id ' + $m.Id + ' -e --silent --accept-package-agreements --accept-source-agreements')
-        }
-    }
+    if (Confirm-Action 'Instalar ahora todas las herramientas que faltan?') { Install-MissingAuto }
 }
 
 # =====================================================================
@@ -1779,21 +1984,22 @@ function Preset-Auto {
     $global:Results['RamAntes']   = (Get-RamStatus).Libre
     $global:Auto = $true
     try {
-        Write-Host ''; Write-Host '>>> FASE 1/7: Analisis inicial' -ForegroundColor Magenta
-        Get-EventSummary
-        Write-Host ''; Write-Host '>>> FASE 2/7: Punto de restauracion y analisis de virus' -ForegroundColor Magenta
-        X-Restore
-        T-DefenderQuick
-        Write-Host ''; Write-Host '>>> FASE 3/7: Limpieza' -ForegroundColor Magenta
-        M1-UserTemp; M1-WinTemp; M1-WUCache; M1-Dumps; M1-Store; M1-Browsers; M1-Thumbs; M1-Recycle; M1-DNS
-        Write-Host ''; Write-Host '>>> FASE 4/7: Memoria RAM' -ForegroundColor Magenta
-        M2-KillBloat; M2-Clipboard; M2-WorkingSets; M2-Standby
-        Write-Host ''; Write-Host '>>> FASE 5/7: Rendimiento' -ForegroundColor Magenta
-        M4-Power; M4-Visual; M4-Game; M4-Telemetry; M2-Pagefile; M2-Timer
-        Write-Host ''; Write-Host '>>> FASE 6/7: Reparacion' -ForegroundColor Magenta
-        M3-DISM; M3-Components; M3-SFC; M3-Chkdsk; M3-Services; M3-Defrag
-        Write-Host ''; Write-Host '>>> FASE 7/7: Actualizaciones' -ForegroundColor Magenta
-        X-WindowsUpdate; X-Winget
+        Invoke-Steps @(
+            @{ F = 'Analisis';        N = 'Analizar errores de los ultimos 30 dias';           A = { Get-EventSummary } },
+            @{ F = 'Respaldo';        N = 'Crear punto de restauracion';                        A = { X-Restore } },
+            @{ F = 'Seguridad';       N = 'Analisis rapido de virus con Defender';              A = { T-DefenderQuick } },
+            @{ F = 'Limpieza';        N = 'Temporales, cache de Windows Update y volcados';     A = { M1-UserTemp; M1-WinTemp; M1-WUCache; M1-Dumps } },
+            @{ F = 'Limpieza';        N = 'Cache de la Tienda, navegadores e iconos';           A = { M1-Store; M1-Browsers; M1-Thumbs } },
+            @{ F = 'Limpieza';        N = 'Papelera y cache DNS';                               A = { M1-Recycle; M1-DNS } },
+            @{ F = 'Memoria RAM';     N = 'Liberar memoria RAM';                                A = { M2-KillBloat; M2-Clipboard; M2-WorkingSets; M2-Standby } },
+            @{ F = 'Rendimiento';     N = 'Energia, efectos visuales y modo juego';             A = { M4-Power; M4-Visual; M4-Game } },
+            @{ F = 'Rendimiento';     N = 'Telemetria, archivo de paginacion y temporizador';   A = { M4-Telemetry; M2-Pagefile; M2-Timer } },
+            @{ F = 'Reparacion';      N = 'DISM: reparar imagen de Windows (10-30 min)';        A = { M3-DISM; M3-Components } },
+            @{ F = 'Reparacion';      N = 'SFC: reparar archivos del sistema';                  A = { M3-SFC } },
+            @{ F = 'Reparacion';      N = 'CHKDSK, servicios y optimizar discos';               A = { M3-Chkdsk; M3-Services; M3-Defrag } },
+            @{ F = 'Actualizaciones'; N = 'Instalar actualizaciones de Windows';                A = { X-WindowsUpdate } },
+            @{ F = 'Actualizaciones'; N = 'Actualizar todos los programas (winget)';            A = { X-Winget } }
+        )
     } finally {
         $global:Auto = $false
     }
@@ -2061,11 +2267,25 @@ $global:BasicApps = @(
     @{ N = 'Microsoft Edge WebView2';             Rx = @('^Microsoft Edge WebView2');      Ids = @('Microsoft.EdgeWebView2Runtime'); Url = 'https://developer.microsoft.com/microsoft-edge/webview2' }
 )
 
+# Lee los programas instalados del registro, clave por clave. Get-ItemProperty con comodin falla
+# por completo si UNA sola entrada tiene un valor danado (pasa con algunos instaladores, ej. NetBeans).
+function Get-UninstallEntries {
+    $names = @('DisplayName', 'DisplayVersion', 'Publisher', 'InstallDate', 'EstimatedSize', 'SystemComponent', 'ParentKeyName', 'UninstallString')
+    $out = @()
+    foreach ($root in @('HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall',
+                        'HKLM:\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall',
+                        'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall')) {
+        foreach ($k in @(Get-ChildItem -Path $root -ErrorAction SilentlyContinue)) {
+            $h = @{}
+            foreach ($vn in $names) { $v = $null; try { $v = $k.GetValue($vn) } catch {}; $h[$vn] = $v }
+            $out += (New-Object PSObject -Property $h)
+        }
+    }
+    return $out
+}
+
 function Get-InstalledProgramNames {
-    @(Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\*',
-                       'HKLM:\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall\*',
-                       'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\*' -ErrorAction SilentlyContinue |
-      Where-Object { $_.DisplayName } | ForEach-Object { [string]$_.DisplayName })
+    @(Get-UninstallEntries | Where-Object { $_.DisplayName } | ForEach-Object { [string]$_.DisplayName })
 }
 
 function Test-AppInstalled([string[]]$rx, [string[]]$names) {
@@ -2177,7 +2397,8 @@ function T-Drivers {
 # ---------------------------------------------------------------------
 #   5. RESPALDO DE ARCHIVOS DEL USUARIO (solo COPIA, nunca borra ni mueve)
 # ---------------------------------------------------------------------
-function T-BackupFiles {
+# $baseDest: carpeta destino ya elegida (la usa la migracion, opcion 83); vacio = preguntar
+function T-BackupFiles([string]$baseDest = '') {
     Write-Section 'Respaldar archivos del usuario'
     $skip = @('Public', 'Default', 'Default User', 'All Users', 'defaultuser0', 'Todos los usuarios', 'Acceso publico')
     $users = @(Get-ChildItem -LiteralPath "$env:SystemDrive\Users" -Directory -Force -ErrorAction SilentlyContinue | Where-Object {
@@ -2215,7 +2436,7 @@ function T-BackupFiles {
     Write-Host '  Los archivos que solo estan en la nube de OneDrive no se copian (ya estan guardados alla).' -ForegroundColor DarkGray
     Write-Host '  Cierra Outlook y los programas abiertos para que no quede ningun archivo sin copiar.' -ForegroundColor DarkGray
 
-    $base = Select-Destination 'el respaldo' $total
+    if ($baseDest) { $base = $baseDest } else { $base = Select-Destination 'el respaldo' $total }
     if (-not $base) { Write-Host '  Cancelado.'; return }
     if ($base.TrimEnd('\').StartsWith($prof, [StringComparison]::OrdinalIgnoreCase)) {
         Write-Host '  No se puede guardar el respaldo dentro de la carpeta del mismo usuario. Elige una USB u otro disco.' -ForegroundColor Red
@@ -2225,6 +2446,7 @@ function T-BackupFiles {
     $rcLog = Join-Path $global:LogDir ('robocopy_' + (Get-Date -Format 'yyyy-MM-dd_HH-mm-ss') + '.txt')
 
     foreach ($s in $src) {
+        if (Test-Cancel) { break }
         $d = Join-Path $dest $s.N
         $rcArgs = '"' + $s.P + '" "' + $d + '" /E /COPY:DAT /DCOPY:T /R:1 /W:1 /XJ /XA:O /MT:8 /NP /NDL /NFL /XF desktop.ini thumbs.db /LOG+:"' + $rcLog + '" /TEE'
         if ($global:DryRun) { $rcArgs += ' /L'; Write-Host ('  [SIM] Copiar ' + $s.N + ' (solo lista, no copia)') -ForegroundColor DarkYellow }
@@ -2914,16 +3136,14 @@ function T-ProductKey {
 
 function Get-InstalledPrograms {
     $seen = @{}; $list = @()
-    foreach ($p in @(Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\*',
-                                      'HKLM:\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall\*',
-                                      'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\*' -ErrorAction SilentlyContinue)) {
+    foreach ($p in @(Get-UninstallEntries)) {
         $n = [string]$p.DisplayName
         if (-not $n -or $p.SystemComponent -eq 1 -or $p.ParentKeyName -or $n -match '^(Security Update|Update for|Hotfix)') { continue }
         if ($seen.ContainsKey($n)) { continue }
         $seen[$n] = $true
         $size = ''; if ($p.EstimatedSize) { $size = Format-Size ([double]$p.EstimatedSize * 1KB) }
         $date = ''; if ([string]$p.InstallDate -match '^\d{8}$') { $d = [string]$p.InstallDate; $date = $d.Substring(6, 2) + '/' + $d.Substring(4, 2) + '/' + $d.Substring(0, 4) }
-        $list += (New-Object PSObject -Property @{ Programa = $n; Version = [string]$p.DisplayVersion; Fabricante = [string]$p.Publisher; Instalado = $date; Tamano = $size })
+        $list += (New-Object PSObject -Property @{ Programa = $n; Version = [string]$p.DisplayVersion; Fabricante = [string]$p.Publisher; Instalado = $date; Tamano = $size; Desinstalar = [string]$p.UninstallString })
     }
     return @($list | Sort-Object Programa)
 }
@@ -3037,6 +3257,9 @@ function T-WinTools {
         try {
             if ($t[2]) { Start-Process -FilePath $t[1] -ArgumentList $t[2] -ErrorAction Stop } else { Start-Process -FilePath $t[1] -ErrorAction Stop }
             Write-Log ('Abierto: ' + $t[0])
+            Write-Host ('   Abierto: ' + $t[0] + '. Volviendo al menu principal...') -ForegroundColor Green
+            Start-Sleep -Seconds 1
+            return
         } catch { Write-Host '   No esta disponible en esta edicion de Windows.' -ForegroundColor Yellow; Start-Sleep -Seconds 2 }
     }
 }
@@ -3630,25 +3853,1544 @@ function T-Users {
     if (Confirm-Action 'Abrir la ventana de cuentas de usuario (contrasenas, tipo de cuenta)?') { Start-Process control.exe -ArgumentList 'userpasswords2' }
 }
 
+# =====================================================================
+#   HERRAMIENTAS DE TECNICO (opciones 65 a 84)
+# =====================================================================
+
+# Datos de red de cada adaptador con IPv4 (sirve para varias herramientas)
+function Get-LocalIPv4Info {
+    $list = @()
+    $ads = @{}
+    foreach ($a in @(Get-CimInstance Win32_NetworkAdapter -ErrorAction SilentlyContinue)) { $ads[[string]$a.Index] = $a }
+    foreach ($c in @(Get-CimInstance Win32_NetworkAdapterConfiguration -Filter 'IPEnabled=TRUE' -ErrorAction SilentlyContinue)) {
+        $ips = @($c.IPAddress); $masks = @($c.IPSubnet)
+        for ($i = 0; $i -lt $ips.Count; $i++) {
+            if ([string]$ips[$i] -notmatch '^\d{1,3}(\.\d{1,3}){3}$' -or [string]$ips[$i] -like '169.254.*') { continue }
+            $gw = ''; foreach ($g in @($c.DefaultIPGateway)) { if ([string]$g -match '^\d{1,3}(\.\d{1,3}){3}$') { $gw = [string]$g; break } }
+            $ad = $ads[[string]$c.Index]
+            $nombre = [string]$c.Description; $vel = ''
+            if ($ad) {
+                if ($ad.NetConnectionID) { $nombre = [string]$ad.NetConnectionID + ' (' + [string]$c.Description + ')' }
+                if ([double]$ad.Speed -gt 0 -and [double]$ad.Speed -lt 1E12) { $vel = [string]([math]::Round([double]$ad.Speed / 1000000)) + ' Mbps' }
+            }
+            $mask = '255.255.255.0'; if ($i -lt $masks.Count -and [string]$masks[$i] -match '^\d{1,3}(\.\d{1,3}){3}$') { $mask = [string]$masks[$i] }
+            $list += (New-Object PSObject -Property @{
+                Nombre = $nombre; Ip = [string]$ips[$i]; Mascara = $mask; Puerta = $gw
+                Mac = ([string]$c.MACAddress).Replace(':', '-'); Dns = (@($c.DNSServerSearchOrder) -join ', ')
+                Dhcp = [bool]$c.DHCPEnabled; Velocidad = $vel
+            })
+            break
+        }
+    }
+    return $list
+}
+
+function ConvertTo-IpNumber([string]$ip) {
+    $b = $ip.Split('.')
+    return ([int64]$b[0] * 16777216) + ([int64]$b[1] * 65536) + ([int64]$b[2] * 256) + [int64]$b[3]
+}
+
+function ConvertFrom-IpNumber([int64]$n) {
+    return ('{0}.{1}.{2}.{3}' -f [math]::Floor($n / 16777216), ([math]::Floor($n / 65536) % 256), ([math]::Floor($n / 256) % 256), ($n % 256))
+}
+
+# Ejecuta un comando como el usuario normal (SIN permisos de administrador).
+# Hace falta para que las unidades de red y Outlook se vean en la sesion normal del usuario.
+function Invoke-AsUser([string]$cmdLine) {
+    if ($global:DryRun) { Write-Host ('  [SIM] Como usuario normal: ' + $cmdLine) -ForegroundColor DarkYellow; Write-Log ('[SIMULACION] runas: ' + $cmdLine); return }
+    $inner = 'cmd.exe /c ' + $cmdLine
+    Start-Process -FilePath runas.exe -ArgumentList ('/trustlevel:0x20000 "' + $inner.Replace('"', '\"') + '"') -WindowStyle Hidden -Wait
+    Write-Log ('[COMO USUARIO] ' + $cmdLine)
+}
+
+# ---------- 65: BitLocker ----------
+function Get-BitLockerKeys([string]$drive) {
+    $keys = @(); $id = ''
+    foreach ($l in @(manage-bde.exe -protectors -get $drive -Type RecoveryPassword 2>$null)) {
+        $s = [string]$l
+        if ($s -match '(\{[0-9A-Fa-f\-]{36}\})') { $id = $matches[1] }
+        if ($s -match '(\d{6}(-\d{6}){7})') { $keys += (New-Object PSObject -Property @{ Id = $id; Clave = $matches[1] }) }
+    }
+    return $keys
+}
+
+function T-BitLocker {
+    Write-Section 'BitLocker: cifrado del disco y clave de recuperacion'
+    if (-not (Test-Path -LiteralPath "$env:SystemRoot\System32\manage-bde.exe")) {
+        Show-NotSupported 'BitLocker'
+        Write-Host '  Esta edicion de Windows no tiene BitLocker. En Windows Home revisa Configuracion > "Cifrado del dispositivo".' -ForegroundColor DarkGray
+        return
+    }
+    $vols = @(Get-WmiObject -Namespace 'root\cimv2\Security\MicrosoftVolumeEncryption' -Class Win32_EncryptableVolume -ErrorAction SilentlyContinue | Where-Object { $_.DriveLetter })
+    if ($vols.Count -eq 0) { Write-Host '  No se pudo leer el estado de BitLocker en este equipo.' -ForegroundColor Yellow; return }
+    $rows = @(); $all = @(); $suspended = @()
+    foreach ($v in $vols) {
+        $conv = -1; $pct = 0
+        try { $cs = $v.GetConversionStatus(); $conv = [int]$cs.ConversionStatus; $pct = [int]$cs.EncryptionPercentage } catch {}
+        $prot = [int]$v.ProtectionStatus
+        $st = 'Desconocido'
+        switch ($conv) {
+            0 { $st = 'Sin cifrar' }
+            1 { if ($prot -eq 1) { $st = 'Cifrado y protegido' } else { $st = 'Cifrado, proteccion SUSPENDIDA'; $suspended += $v.DriveLetter } }
+            2 { $st = 'Cifrando (' + $pct + '%)' }
+            3 { $st = 'Descifrando (' + $pct + '%)' }
+            4 { $st = 'Cifrado en pausa (' + $pct + '%)' }
+            5 { $st = 'Descifrado en pausa (' + $pct + '%)' }
+        }
+        if ($prot -eq 2) { $st = 'BLOQUEADO (pide la clave)' }
+        $keys = @(); if ($conv -ne 0) { $keys = @(Get-BitLockerKeys $v.DriveLetter) }
+        foreach ($k in $keys) { $all += (New-Object PSObject -Property @{ Unidad = $v.DriveLetter; Id = $k.Id; Clave = $k.Clave }) }
+        $rows += (New-Object PSObject -Property @{ Unidad = $v.DriveLetter; Estado = $st; Claves = $keys.Count })
+        if ($conv -ne 0 -and $prot -ne 2 -and $keys.Count -eq 0) {
+            Write-Host ('  ATENCION: ' + $v.DriveLetter + ' esta cifrada pero no tiene clave de recuperacion de 48 numeros.') -ForegroundColor Yellow
+        }
+    }
+    $rows | Select-Object Unidad, Estado, Claves | Show-Table
+    Write-Log ('BitLocker: ' + (($rows | ForEach-Object { $_.Unidad + ' ' + $_.Estado }) -join ' | ') + ' (las claves NO se guardan en el log)')
+
+    foreach ($d in $suspended) {
+        Write-Host ('  En ' + $d + ' la proteccion esta suspendida: los datos estan cifrados pero la clave queda abierta en el disco.') -ForegroundColor Yellow
+        if (Confirm-Action ('Reanudar la proteccion de BitLocker en ' + $d + '?') $true) { Step ('Reanudar BitLocker en ' + $d) { manage-bde.exe -protectors -enable $d } }
+    }
+    if ($all.Count -eq 0) {
+        if (@($rows | Where-Object { $_.Estado -eq 'Sin cifrar' }).Count -eq $rows.Count) { Write-Host '  Ningun disco esta cifrado: no hace falta guardar ninguna clave.' -ForegroundColor Green }
+        return
+    }
+    Write-Host ''
+    Write-Host '  IMPORTANTE: si el equipo pide la clave al encender (cambio de BIOS, de disco o de placa) y no la tienes,' -ForegroundColor Yellow
+    Write-Host '  se pierden TODOS los archivos. Guardala fuera de este equipo (USB, foto o impresa).' -ForegroundColor Yellow
+    Write-Host '  Si el usuario entra con cuenta Microsoft, la clave tambien esta en https://aka.ms/myrecoverykey' -ForegroundColor DarkGray
+    if (Confirm-Action 'Mostrar las claves en pantalla?') {
+        Write-Host '  NO compartas esta pantalla.' -ForegroundColor Yellow
+        $all | Select-Object Unidad, Id, Clave | Show-Table
+    }
+    if (Confirm-Action 'Guardar las claves en un archivo (en una USB, de preferencia)?' $true) {
+        $base = Select-Destination 'las claves de BitLocker'
+        if (-not $base) { Write-Host '  Cancelado.'; return }
+        if ($base.StartsWith($env:SystemDrive, [StringComparison]::OrdinalIgnoreCase)) { Write-Host '  Ojo: lo guardas en el mismo disco cifrado. Copialo tambien a otro lugar.' -ForegroundColor Yellow }
+        $file = Join-Path $base ('BitLocker_' + $env:COMPUTERNAME + '_' + (Get-Date -Format 'yyyy-MM-dd') + '.txt')
+        $lines = @('CLAVES DE RECUPERACION DE BITLOCKER - MG Toolkit', ('Equipo: ' + $env:COMPUTERNAME), ('Fecha : ' + (Get-Date -Format 'dd/MM/yyyy HH:mm')), '')
+        foreach ($k in $all) { $lines += @(('Unidad ' + $k.Unidad), ('  Identificador: ' + $k.Id), ('  Clave        : ' + $k.Clave), '') }
+        $lines += 'Al encender, si pide la clave, compara las primeras cifras del identificador que muestra la pantalla.'
+        Step ('Guardar las claves en ' + $file) { Set-Content -LiteralPath $file -Value $lines -Encoding ASCII -ErrorAction Stop }
+        if (-not $global:DryRun) { Write-Host ('  Guardado en: ' + $file) -ForegroundColor Green }
+    }
+}
+
+# ---------- 66: Escritorio remoto ----------
+function T-RemoteDesktop {
+    Write-Section 'Escritorio remoto'
+    $ts  = 'HKLM:\SYSTEM\CurrentControlSet\Control\Terminal Server'
+    $rdp = 'HKLM:\SYSTEM\CurrentControlSet\Control\Terminal Server\WinStations\RDP-Tcp'
+    $isHome = ([string](Get-CimInstance Win32_OperatingSystem).Caption -match 'Home|Hogar|Starter|Basic')
+    $deny = 1; try { $deny = [int](Get-ItemProperty -Path $ts -Name fDenyTSConnections -ErrorAction Stop).fDenyTSConnections } catch {}
+    $nla = 0;  try { $nla = [int](Get-ItemProperty -Path $rdp -Name UserAuthentication -ErrorAction Stop).UserAuthentication } catch {}
+    $port = 3389; try { $port = [int](Get-ItemProperty -Path $rdp -Name PortNumber -ErrorAction Stop).PortNumber } catch {}
+    if ($deny -eq 0) {
+        Write-Host '  Estado: ACTIVADO (este equipo acepta conexiones de Escritorio remoto)' -ForegroundColor Yellow
+        $seg = 'Si'; if ($nla -ne 1) { $seg = 'NO (menos seguro)' }
+        Write-Host ('  Autenticacion a nivel de red: ' + $seg + '   |   Puerto: ' + $port)
+    } else { Write-Host '  Estado: DESACTIVADO (nadie puede conectarse a este equipo por Escritorio remoto)' -ForegroundColor Green }
+    $ips = @(Get-LocalIPv4Info | ForEach-Object { $_.Ip })
+    Write-Host ('  Para conectarte desde otro equipo usa: ' + $env:COMPUTERNAME + '  o  ' + ($ips -join ' / '))
+    if ($isHome) {
+        Write-Host '  Esta edicion (Home) solo puede CONECTARSE a otros equipos: no puede recibir conexiones.' -ForegroundColor Yellow
+        Write-Host '  Para dar soporte a un equipo Home usa AnyDesk o Asistencia rapida (Quick Assist).' -ForegroundColor DarkGray
+    }
+    Write-Host ''
+    Write-Host '   1. Activar Escritorio remoto (con autenticacion a nivel de red)'
+    Write-Host '   2. Desactivar Escritorio remoto'
+    Write-Host '   3. Conectarme a otro equipo (abre la conexion a Escritorio remoto)'
+    Write-Host '   0. Volver'
+    switch ((Read-Host '  Opcion').Trim()) {
+        '1' {
+            if ($isHome) { Show-NotSupported 'Recibir conexiones de Escritorio remoto'; return }
+            Write-Host '  Solo podran entrar las cuentas de administrador y del grupo "Usuarios de escritorio remoto", y deben tener contrasena.' -ForegroundColor DarkGray
+            if (-not (Confirm-Action 'Activar Escritorio remoto en este equipo?' $false $true)) { return }
+            Step 'Permitir conexiones de Escritorio remoto' { Set-Reg $ts 'fDenyTSConnections' 0 }
+            Step 'Exigir autenticacion a nivel de red (mas seguro)' { Set-Reg $rdp 'UserAuthentication' 1 }
+            Step 'Abrir el firewall para Escritorio remoto' { netsh.exe advfirewall firewall set rule 'group=@FirewallAPI.dll,-28752' new enable=yes }
+        }
+        '2' {
+            if ($deny -ne 0) { Write-Host '  Ya esta desactivado.' -ForegroundColor Green; return }
+            if (-not (Confirm-Action 'Desactivar Escritorio remoto? (si estas conectado por Escritorio remoto, se cortara)' $false $true)) { return }
+            Step 'Bloquear conexiones de Escritorio remoto' { Set-Reg $ts 'fDenyTSConnections' 1 }
+            Step 'Cerrar el firewall para Escritorio remoto' { netsh.exe advfirewall firewall set rule 'group=@FirewallAPI.dll,-28752' new enable=no }
+        }
+        '3' { Start-Process mstsc.exe }
+    }
+}
+
+# ---------- 67: credenciales guardadas de Windows ----------
+function Get-SavedCredentials {
+    $list = @(); $cur = $null
+    foreach ($l in @(cmdkey.exe /list 2>$null) + @('')) {
+        $s = ([string]$l).Trim()
+        if (-not $s) { if ($cur) { $list += $cur; $cur = $null }; continue }
+        if ($s -match 'target=' -and $s.IndexOf(':') -gt 0) {
+            if ($cur) { $list += $cur }
+            $t = $s.Substring($s.IndexOf(':') + 1).Trim()
+            $sitio = $t.Substring($t.IndexOf('target=') + 7)
+            $cur = New-Object PSObject -Property @{ Target = $t; Sitio = $sitio; Usuario = ''; Tipo = 'Generica' }
+            if ($t -like 'Domain:*') { $cur.Tipo = 'Windows (red / carpetas)' }
+            continue
+        }
+        if ($cur -and $s -match '^(User|Usuario|Benutzer|Utilisateur)\s*:\s*(.+)$') { $cur.Usuario = $matches[2].Trim() }
+    }
+    return @($list | Where-Object { $_.Sitio -notmatch '^virtualapp/didlogical|^WindowsLive:' })
+}
+
+function T-Credentials {
+    Write-Section 'Contrasenas guardadas de Windows (Administrador de credenciales)'
+    Write-Host '  Sirve cuando Outlook, Teams, una carpeta de red o una impresora siguen pidiendo contrasena' -ForegroundColor DarkGray
+    Write-Host '  o usan una contrasena vieja: se borra la guardada y se vuelve a escribir la nueva.' -ForegroundColor DarkGray
+    Write-Host ('  Usuario de Windows: ' + $env:USERNAME) -ForegroundColor DarkGray
+    $creds = @(Get-SavedCredentials)
+    if ($creds.Count -eq 0) { Write-Host '  No hay contrasenas guardadas.' -ForegroundColor Green; return }
+    Write-Host ''
+    for ($i = 0; $i -lt $creds.Count; $i++) {
+        $c = $creds[$i]; $sit = $c.Sitio; if ($sit.Length -gt 50) { $sit = $sit.Substring(0, 50) }
+        Write-Host ('  {0,3}. {1,-51} {2}' -f ($i + 1), $sit, $c.Usuario)
+    }
+    Write-Host ''
+    $idx = @(Get-Selection (Read-Host '  Numeros a borrar (ej: 1,3), T = todas, ENTER = ninguna') $creds.Count)
+    foreach ($k in $idx) {
+        $c = $creds[$k]
+        Step ('Borrar contrasena guardada: ' + $c.Sitio) { cmdkey.exe ('/delete:' + $c.Target) }
+    }
+    if ($idx.Count -gt 0) { Write-Host '  La proxima vez que abras ese programa o carpeta, te pedira la contrasena de nuevo.' -ForegroundColor Green }
+    if (Confirm-Action 'Abrir el Administrador de credenciales de Windows?') { Start-Process rundll32.exe -ArgumentList 'keymgr.dll,KRShowKeyMgr' }
+}
+
+# ---------- 68: historial de memorias USB ----------
+function T-UsbHistory {
+    Write-Section 'Historial de memorias y discos USB conectados'
+    $base = 'HKLM:\SYSTEM\CurrentControlSet\Enum\USBSTOR'
+    if (-not (Test-Path -Path $base)) { Write-Host '  Nunca se ha conectado una memoria o disco USB a este equipo.' -ForegroundColor Green; return }
+    $hasProp = [bool](Get-Command Get-PnpDeviceProperty -ErrorAction SilentlyContinue)
+    $rows = @()
+    foreach ($t in @(Get-ChildItem -Path $base -ErrorAction SilentlyContinue)) {
+        foreach ($d in @(Get-ChildItem -Path $t.PSPath -ErrorAction SilentlyContinue)) {
+            $p = Get-ItemProperty -Path $d.PSPath -ErrorAction SilentlyContinue
+            $name = [string]$p.FriendlyName
+            if (-not $name) { $name = ($t.PSChildName -replace '^Disk&Ven_', '' -replace '&Prod_', ' ' -replace '&Rev_.*$', '' -replace '_', ' ') }
+            $first = $null; $last = $null; $now = ''
+            if ($hasProp) {
+                $id = 'USBSTOR\' + $t.PSChildName + '\' + $d.PSChildName
+                try { $first = (Get-PnpDeviceProperty -InstanceId $id -KeyName 'DEVPKEY_Device_FirstInstallDate' -ErrorAction Stop).Data } catch {}
+                try { $last  = (Get-PnpDeviceProperty -InstanceId $id -KeyName 'DEVPKEY_Device_LastArrivalDate' -ErrorAction Stop).Data } catch {}
+                try { if ((Get-PnpDeviceProperty -InstanceId $id -KeyName 'DEVPKEY_Device_IsPresent' -ErrorAction Stop).Data) { $now = 'SI' } } catch {}
+            }
+            $f1 = ''; if ($first -is [datetime]) { $f1 = $first.ToString('dd/MM/yyyy HH:mm') }
+            $f2 = ''; if ($last -is [datetime]) { $f2 = $last.ToString('dd/MM/yyyy HH:mm') }
+            $orden = [datetime]::MinValue; if ($last -is [datetime]) { $orden = $last } elseif ($first -is [datetime]) { $orden = $first }
+            $rows += (New-Object PSObject -Property @{ Dispositivo = $name; Serie = ($d.PSChildName -replace '&\d+$', ''); 'Primera vez' = $f1; 'Ultima vez' = $f2; 'Conectado ahora' = $now; Orden = $orden })
+        }
+    }
+    Write-Host ('  ' + $rows.Count + ' memorias o discos USB distintos se han conectado a este equipo (el mas reciente primero):')
+    $rows | Sort-Object Orden -Descending | Select-Object Dispositivo, Serie, 'Primera vez', 'Ultima vez', 'Conectado ahora' | Show-Table
+    if (-not $hasProp) { Write-Host '  En esta version de Windows no se pueden ver las fechas, solo los dispositivos.' -ForegroundColor DarkGray }
+    Write-Host '  Sirve para saber si se conecto una memoria desconocida (virus o copia de informacion).' -ForegroundColor DarkGray
+    Write-Log ('Historial USB: ' + $rows.Count + ' dispositivos')
+}
+
+# ---------- 69: escanear la red local ----------
+function Get-DeviceKind([string]$name, [string]$mac) {
+    if ($name -match '(?i)android|iphone|ipad|galaxy|redmi|xiaomi|huawei|motorola|moto-|oppo|realme|pixel') { return 'Celular o tablet' }
+    if ($name -match '(?i)epson|brother|canon|printer|impresora|^npi|lexmark|kyocera|ricoh') { return 'Impresora' }
+    if ($name -match '(?i)\btv\b|roku|chromecast|firetv|bravia|lgwebos|tizen') { return 'TV' }
+    if ($mac -match '^.[26AaEe]-') { return 'Celular o tablet (MAC privada)' }
+    return ''
+}
+
+function T-LanScan {
+    Write-Section 'Escanear la red local'
+    $net = @(Get-LocalIPv4Info | Where-Object { $_.Puerta })
+    if ($net.Count -eq 0) { Write-Host '  Este equipo no esta conectado a ninguna red.' -ForegroundColor Red; return }
+    $n0 = $net[0]
+    $ipN = ConvertTo-IpNumber $n0.Ip; $maskN = ConvertTo-IpNumber $n0.Mascara
+    $netN = $ipN - ($ipN % (4294967296 - $maskN))
+    $size = 4294967296 - $maskN
+    if ($size -gt 1024) {
+        Write-Host '  La red es muy grande: se revisan solo las 254 direcciones mas cercanas a este equipo.' -ForegroundColor DarkGray
+        $netN = $ipN - ($ipN % 256); $size = 256
+    }
+    $ips = @(); for ($n = $netN + 1; $n -lt ($netN + $size - 1); $n++) { $ips += (ConvertFrom-IpNumber $n) }
+    Write-Host ('  Red: ' + (ConvertFrom-IpNumber $netN) + ' a ' + (ConvertFrom-IpNumber ($netN + $size - 1)) + '   (' + $ips.Count + ' direcciones, tarda menos de 1 minuto)')
+
+    $worker = {
+        param($ip)
+        $ok = $false; $name = ''
+        try { $r = (New-Object System.Net.NetworkInformation.Ping).Send($ip, 700); $ok = ($r.Status -eq 'Success') } catch {}
+        if ($ok) { try { $h = [System.Net.Dns]::GetHostEntry($ip).HostName; if ($h -ne $ip) { $name = $h } } catch {} }
+        New-Object PSObject -Property @{ Ip = $ip; Ping = $ok; Nombre = $name }
+    }
+    $pool = [System.Management.Automation.Runspaces.RunspaceFactory]::CreateRunspacePool(1, 64)
+    $pool.Open()
+    $jobs = New-Object System.Collections.ArrayList
+    foreach ($ip in $ips) {
+        $ps = [System.Management.Automation.PowerShell]::Create(); $ps.RunspacePool = $pool
+        [void]$ps.AddScript($worker.ToString()).AddArgument($ip)
+        [void]$jobs.Add((New-Object PSObject -Property @{ P = $ps; H = $ps.BeginInvoke() }))
+    }
+    $found = @{}
+    $done = 0
+    foreach ($j in $jobs) {
+        while (-not $j.H.IsCompleted -and -not (Test-Cancel)) { Start-Sleep -Milliseconds 100 }
+        if (Test-Cancel) { break }
+        foreach ($r in @($j.P.EndInvoke($j.H))) { if ($r.Ping) { $found[$r.Ip] = $r } }
+        $j.P.Dispose()
+        $done++; if ($done % 32 -eq 0) { Write-Host ('   ... ' + $done + ' de ' + $ips.Count) -ForegroundColor DarkGray }
+    }
+    $pool.Close()
+    if (Test-Cancel) { return }
+
+    # Los equipos que no responden al ping igual quedan en la tabla ARP de Windows
+    $macs = @{}
+    foreach ($l in @(arp.exe -a 2>$null)) {
+        if ([string]$l -match '^\s*(\d{1,3}(\.\d{1,3}){3})\s+([0-9a-fA-F]{2}(-[0-9a-fA-F]{2}){5})\s') {
+            $aip = $matches[1]; $amac = $matches[3].ToUpper()
+            if ($amac -eq 'FF-FF-FF-FF-FF-FF' -or $amac -like '01-00-5E-*') { continue }
+            $an = ConvertTo-IpNumber $aip
+            if ($an -le $netN -or $an -ge ($netN + $size - 1)) { continue }
+            $macs[$aip] = $amac
+            if (-not $found.ContainsKey($aip)) { $found[$aip] = New-Object PSObject -Property @{ Ip = $aip; Ping = $false; Nombre = '' } }
+        }
+    }
+    $found[$n0.Ip] = New-Object PSObject -Property @{ Ip = $n0.Ip; Ping = $true; Nombre = $env:COMPUTERNAME }
+    $macs[$n0.Ip] = $n0.Mac
+
+    $rows = @()
+    foreach ($k in $found.Keys) {
+        $r = $found[$k]; $mac = ''; if ($macs.ContainsKey($k)) { $mac = $macs[$k] }
+        $tipo = Get-DeviceKind $r.Nombre $mac
+        if ($k -eq $n0.Puerta) { $tipo = 'Router (puerta de enlace)' }
+        if ($k -eq $n0.Ip) { $tipo = 'ESTE EQUIPO' }
+        $resp = 'Si'; if (-not $r.Ping) { $resp = 'No (bloquea ping)' }
+        $rows += (New-Object PSObject -Property @{ IP = $k; Nombre = $r.Nombre; MAC = $mac; Tipo = $tipo; Responde = $resp; N = (ConvertTo-IpNumber $k) })
+    }
+    $rows = @($rows | Sort-Object N)
+    Write-Host ''
+    Write-Host ('  Se encontraron ' + $rows.Count + ' equipos conectados a la red:') -ForegroundColor Green
+    $rows | Select-Object IP, Nombre, MAC, Tipo, Responde | Show-Table
+    Write-Host '  Un celular o una TV pueden no aparecer si estan en reposo. Para revisar puertos abiertos de cada equipo' -ForegroundColor DarkGray
+    Write-Host '  usa IP-Scanner (github.com/Matthew-Garay/IP-Scanner).' -ForegroundColor DarkGray
+    Write-Log ('Escaneo de red ' + (ConvertFrom-IpNumber $netN) + ': ' + $rows.Count + ' equipos')
+    if (Confirm-Action 'Guardar la lista en la carpeta de informes?') {
+        $file = Join-Path $global:LogDir ('Red_' + $env:COMPUTERNAME + '_' + (Get-Date -Format 'yyyy-MM-dd_HH-mm') + '.txt')
+        @(('EQUIPOS EN LA RED - ' + (Get-Date -Format 'dd/MM/yyyy HH:mm') + ' - MG Toolkit'), '') + @($rows | Select-Object IP, Nombre, MAC, Tipo, Responde | Format-Table -AutoSize | Out-String -Width 200) | Out-File -FilePath $file -Encoding UTF8
+        Write-Host ('  Guardado en: ' + $file) -ForegroundColor Green
+    }
+}
+
+# ---------- 70: datos de red ----------
+function Get-PublicIp {
+    try { [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor 3072 } catch {}
+    foreach ($u in @('https://api.ipify.org', 'https://icanhazip.com', 'http://api.ipify.org')) {
+        try {
+            $rq = [Net.WebRequest]::Create($u); $rq.Timeout = 6000
+            $rs = $rq.GetResponse(); $sr = New-Object IO.StreamReader($rs.GetResponseStream())
+            $t = $sr.ReadToEnd().Trim(); $rs.Close()
+            if ($t -match '^[0-9a-fA-F\.:]{3,45}$') { return $t }
+        } catch {}
+    }
+    return ''
+}
+
+function T-NetInfo {
+    Write-Section 'Datos de red de este equipo'
+    $net = @(Get-LocalIPv4Info)
+    if ($net.Count -eq 0) { Write-Host '  Este equipo no esta conectado a ninguna red.' -ForegroundColor Red; return }
+    $txt = @(('Equipo: ' + $env:COMPUTERNAME))
+    foreach ($a in $net) {
+        $tipo = 'Automatica (DHCP)'; if (-not $a.Dhcp) { $tipo = 'FIJA (manual)' }
+        $lines = @(
+            ('Adaptador      : ' + $a.Nombre),
+            ('IP             : ' + $a.Ip + '   (' + $tipo + ')'),
+            ('Mascara        : ' + $a.Mascara),
+            ('Puerta enlace  : ' + $a.Puerta),
+            ('DNS            : ' + $a.Dns),
+            ('MAC            : ' + $a.Mac),
+            ('Velocidad      : ' + $a.Velocidad))
+        Write-Host ''
+        foreach ($l in $lines) { Write-Host ('  ' + $l) }
+        $txt += @('') + $lines
+    }
+    $wl = @(netsh.exe wlan show interfaces 2>$null)
+    $ssid = ''; $sig = ''
+    foreach ($l in $wl) {
+        if ([string]$l -match '^\s*SSID\s*:\s*(.+)$') { $ssid = $matches[1].Trim() }
+        # "Senal" llega con la enie en distintas codificaciones segun la consola: se busca el unico "NN%" del bloque
+        if ([string]$l -match '^\s*\S{4,8}\s*:\s*(\d{1,3})\s*%\s*$') { $sig = $matches[1] }
+    }
+    if ($ssid) {
+        $l = 'WiFi           : ' + $ssid
+        if ($sig) { $l += '   (senal ' + $sig + '%)' }
+        $col = 'White'; if ($sig -and [int]$sig -lt 50) { $col = 'Yellow'; $l += '  <- senal debil, acercate al router' }
+        Write-Host ''; Write-Host ('  ' + $l) -ForegroundColor $col
+        $txt += @('', $l)
+    }
+    Write-Host ''
+    Write-Host '  Buscando la IP publica (la que ve internet)...' -ForegroundColor DarkGray
+    $pub = Get-PublicIp
+    if ($pub) { $l = 'IP publica     : ' + $pub } else { $l = 'IP publica     : no se pudo obtener (sin internet?)' }
+    Write-Host ('  ' + $l)
+    $txt += $l
+    Write-Log ('Datos de red: ' + (($net | ForEach-Object { $_.Ip }) -join ', '))
+    if (Confirm-Action 'Copiar estos datos al portapapeles (para pegarlos en un ticket o chat)?') {
+        ($txt -join "`r`n") | clip.exe
+        Write-Host '  Copiado. Pegalo con Ctrl+V.' -ForegroundColor Green
+    }
+}
+
+# ---------- 71: pasar redes WiFi a otro equipo ----------
+function Test-WifiReady {
+    $svc = Get-Service -Name WlanSvc -ErrorAction SilentlyContinue
+    if (-not $svc) { Write-Host '  Este equipo no tiene WiFi.' -ForegroundColor Yellow; return $false }
+    if ([string]$svc.Status -ne 'Running') { try { Start-Service -Name WlanSvc -ErrorAction Stop } catch {} }
+    return $true
+}
+
+function Import-WifiFolder([string]$dir) {
+    $xmls = @(Get-ChildItem -LiteralPath $dir -Filter *.xml -ErrorAction SilentlyContinue)
+    if ($xmls.Count -eq 0) { Write-Host '  En esa carpeta no hay redes WiFi exportadas (archivos .xml).' -ForegroundColor Red; return }
+    foreach ($x in $xmls) {
+        $name = $x.BaseName
+        try { [xml]$doc = [IO.File]::ReadAllText($x.FullName); $name = [string]$doc.WLANProfile.name } catch {}
+        Invoke-Live ('Agregar red WiFi: ' + $name) 'netsh.exe' ('wlan add profile filename="' + $x.FullName + '" user=all')
+    }
+}
+
+function T-WifiTransfer {
+    Write-Section 'Pasar redes WiFi a otro equipo'
+    if (-not (Test-WifiReady)) { return }
+    Write-Host '   1. Exportar las redes WiFi de este equipo (con sus contrasenas)'
+    Write-Host '   2. Importar redes WiFi desde una carpeta (en el equipo nuevo)'
+    Write-Host '   0. Volver'
+    switch ((Read-Host '  Opcion').Trim()) {
+        '1' {
+            $nets = @(Get-WifiProfiles)
+            if ($nets.Count -eq 0) { Write-Host '  No hay redes WiFi guardadas.' -ForegroundColor Yellow; return }
+            Write-Host ('  Redes guardadas: ' + (($nets | ForEach-Object { $_.Red }) -join ', '))
+            $base = Select-Destination 'las redes WiFi'
+            if (-not $base) { Write-Host '  Cancelado.'; return }
+            $dest = Join-Path $base ('WiFi_' + $env:COMPUTERNAME + '_' + (Get-Date -Format 'yyyy-MM-dd'))
+            Step ('Crear carpeta ' + $dest) { New-Item -ItemType Directory -Path $dest -Force | Out-Null }
+            Invoke-Live ('Exportar ' + $nets.Count + ' redes WiFi') 'netsh.exe' ('wlan export profile key=clear folder="' + $dest + '"')
+            if ($global:DryRun) { return }
+            Set-Content -LiteralPath (Join-Path $dest 'LEEME.txt') -Encoding ASCII -Value @(
+                'REDES WIFI EXPORTADAS - MG Toolkit',
+                'ATENCION: estos archivos tienen las contrasenas en texto visible. Borralos despues de usarlos.',
+                'Para importarlas: MG Toolkit > opcion 71 > 2, y escribe la ruta de esta carpeta.')
+            Write-Host ('  Listo: ' + $dest) -ForegroundColor Green
+            Write-Host '  Los archivos tienen las contrasenas visibles: borralos de la USB despues de importarlos.' -ForegroundColor Yellow
+        }
+        '2' {
+            $src = (Read-Host '  Ruta de la carpeta (ej: E:\WiFi_PC-VIEJA_2026-11-22)').Trim().Trim('"')
+            if (-not $src -or -not (Test-Path -LiteralPath $src)) { Write-Host '  Esa carpeta no existe.' -ForegroundColor Red; return }
+            Import-WifiFolder $src
+        }
+    }
+}
+
+# ---------- 72: unidades de red y carpetas compartidas ----------
+function Get-MappedDrives {
+    $list = @()
+    foreach ($k in @(Get-ChildItem -Path 'HKCU:\Network' -ErrorAction SilentlyContinue)) {
+        $list += (New-Object PSObject -Property @{ Letra = ($k.PSChildName.ToUpper() + ':'); Ruta = [string](Get-ItemProperty -Path $k.PSPath -ErrorAction SilentlyContinue).RemotePath })
+    }
+    return $list
+}
+
+function Get-FreeDriveLetter {
+    $used = @(); foreach ($d in @(Get-CimInstance Win32_LogicalDisk)) { $used += ([string]$d.DeviceID).Substring(0, 1).ToUpper() }
+    foreach ($m in @(Get-MappedDrives)) { $used += $m.Letra.Substring(0, 1) }
+    foreach ($c in [char[]]'ZYXWVUTSRQPONMLKJIHG') { if ($used -notcontains [string]$c) { return [string]$c } }
+    return ''
+}
+
+function Get-UserShares { return @(Get-CimInstance Win32_Share -Filter 'Type=0' -ErrorAction SilentlyContinue | Where-Object { $_.Name -notlike '*$' }) }
+
+function T-NetShares {
+    Write-Section 'Unidades de red y carpetas compartidas'
+    $maps = @(Get-MappedDrives); $shares = @(Get-UserShares)
+    Write-Host '  Unidades de red conectadas:' -ForegroundColor Cyan
+    if ($maps.Count -eq 0) { Write-Host '   (ninguna)' } else { foreach ($m in $maps) { Write-Host ('   ' + $m.Letra + '  ' + $m.Ruta) } }
+    Write-Host '  Carpetas que este equipo comparte:' -ForegroundColor Cyan
+    if ($shares.Count -eq 0) { Write-Host '   (ninguna)' } else { foreach ($s in $shares) { Write-Host ('   \\' + $env:COMPUTERNAME + '\' + $s.Name + '   ->  ' + $s.Path) } }
+    Write-Host ''
+    Write-Host '   1. Conectar una unidad de red (ej: Z: = \\SERVIDOR\Carpeta)'
+    Write-Host '   2. Desconectar una unidad de red'
+    Write-Host '   3. Compartir una carpeta de este equipo en la red'
+    Write-Host '   4. Dejar de compartir una carpeta'
+    Write-Host '   0. Volver'
+    switch ((Read-Host '  Opcion').Trim()) {
+        '1' {
+            $path = (Read-Host '  Ruta de la carpeta de red (ej: \\SERVIDOR\Compartida)').Trim().Trim('"').TrimEnd('\')
+            if ($path -notmatch '^\\\\[^\\]+\\.+') { Write-Host '  La ruta debe empezar con \\ (ej: \\SERVIDOR\Compartida).' -ForegroundColor Red; return }
+            $free = Get-FreeDriveLetter
+            $l = (Read-Host ('  Letra de la unidad (ENTER = ' + $free + ')')).Trim().TrimEnd(':').ToUpper()
+            if (-not $l) { $l = $free }
+            if ($l -notmatch '^[D-Z]$') { Write-Host '  Letra no valida.' -ForegroundColor Red; return }
+            if (Confirm-Action 'La carpeta pide usuario y contrasena?') {
+                $srv = $path.TrimStart('\').Split('\')[0]
+                $usr = Read-Host '  Usuario (ej: SERVIDOR\juan o juan@empresa.com)'
+                $sec = Read-Host '  Contrasena (no se muestra)' -AsSecureString
+                $pw = [Runtime.InteropServices.Marshal]::PtrToStringAuto([Runtime.InteropServices.Marshal]::SecureStringToBSTR($sec))
+                Step ('Guardar la contrasena de ' + $srv) { cmdkey.exe ('/add:' + $srv) ('/user:' + $usr) ('/pass:' + $pw) }
+                $pw = $null
+            }
+            Step ('Conectar ' + $l + ': a ' + $path) { Invoke-AsUser ('net use ' + $l + ': "' + $path + '" /persistent:yes') }
+            if ($global:DryRun) { return }
+            $ok = $false
+            for ($i = 0; $i -lt 20 -and -not $ok; $i++) { Start-Sleep -Milliseconds 500; $ok = Test-Path -Path ('HKCU:\Network\' + $l) }
+            if ($ok) { Write-Host ('  Listo: la unidad ' + $l + ': aparece en "Este equipo". Se reconecta sola al iniciar sesion.') -ForegroundColor Green }
+            else {
+                Write-Host '  No se pudo conectar. Revisa que la ruta exista, que el equipo este encendido y el usuario/contrasena.' -ForegroundColor Yellow
+                Write-Host ('  Para ver el error, escribe en una ventana de CMD normal:  net use ' + $l + ': "' + $path + '" /persistent:yes') -ForegroundColor DarkGray
+            }
+        }
+        '2' {
+            if ($maps.Count -eq 0) { Write-Host '  No hay unidades de red conectadas.'; return }
+            for ($i = 0; $i -lt $maps.Count; $i++) { Write-Host ('   {0}. {1}  {2}' -f ($i + 1), $maps[$i].Letra, $maps[$i].Ruta) }
+            foreach ($k in @(Get-Selection (Read-Host '  Numeros a desconectar (ej: 1,2), ENTER = ninguno') $maps.Count)) {
+                $m = $maps[$k]
+                Step ('Desconectar ' + $m.Letra) { Invoke-AsUser ('net use ' + $m.Letra + ' /delete /y'); net.exe use $m.Letra /delete /y 2>$null | Out-Null; $global:LASTEXITCODE = 0 }
+            }
+        }
+        '3' {
+            $dir = (Read-Host '  Carpeta a compartir (ej: C:\Compartida)').Trim().Trim('"').TrimEnd('\')
+            if (-not $dir) { return }
+            if ($dir -match '^[A-Za-z]:$' -or $dir -like ($env:SystemRoot + '*')) { Write-Host '  No se comparte un disco completo ni la carpeta de Windows. Elige una carpeta.' -ForegroundColor Red; return }
+            if (-not (Test-Path -LiteralPath $dir)) {
+                if (-not (Confirm-Action ('La carpeta no existe. Crearla?') $true)) { return }
+                Step ('Crear ' + $dir) { New-Item -ItemType Directory -Path $dir -Force | Out-Null }
+            }
+            $leaf = (Split-Path -Path $dir -Leaf) -replace '[^A-Za-z0-9_\-]', '_'
+            $name = (Read-Host ('  Nombre en la red (ENTER = ' + $leaf + ')')).Trim() -replace '[^A-Za-z0-9_\-]', '_'
+            if (-not $name) { $name = $leaf }
+            Write-Host '   1. Solo lectura (pueden ver y copiar)'
+            Write-Host '   2. Lectura y escritura (pueden agregar, cambiar y borrar)'
+            $rw = ((Read-Host '  Opcion (ENTER = 1)').Trim() -eq '2')
+            $everyone = 'Everyone'; try { $everyone = (New-Object Security.Principal.SecurityIdentifier('S-1-1-0')).Translate([Security.Principal.NTAccount]).Value } catch {}
+            $perm = 'READ'; $ntfs = 'RX'; if ($rw) { $perm = 'CHANGE'; $ntfs = 'M' }
+            if (-not (Confirm-Action ('Compartir "' + $dir + '" con todos los equipos de la red?') $false $true)) { return }
+            Invoke-Live ('Compartir como \\' + $env:COMPUTERNAME + '\' + $name) 'net.exe' ('share ' + $name + '="' + $dir + '" "/GRANT:' + $everyone + ',' + $perm + '"')
+            Invoke-Live 'Dar permiso a la carpeta' 'icacls.exe' ('"' + $dir + '" /grant *S-1-1-0:(OI)(CI)' + $ntfs)
+            Step 'Permitir compartir archivos en el firewall' { netsh.exe advfirewall firewall set rule 'group=@FirewallAPI.dll,-28502' new enable=yes }
+            if (Test-Cmd 'Get-NetConnectionProfile') {
+                foreach ($np in @(Get-NetConnectionProfile -ErrorAction SilentlyContinue | Where-Object { [string]$_.NetworkCategory -eq 'Public' })) {
+                    Write-Host ('  La red "' + $np.Name + '" esta marcada como PUBLICA: Windows no deja compartir en redes publicas.') -ForegroundColor Yellow
+                    if (Confirm-Action 'Marcarla como red PRIVADA (de casa u oficina)?' $false $true) { Step 'Cambiar la red a privada' { Set-NetConnectionProfile -InterfaceIndex $np.InterfaceIndex -NetworkCategory Private -ErrorAction Stop } }
+                }
+            }
+            if (-not $global:DryRun) {
+                $ip = @(Get-LocalIPv4Info | ForEach-Object { $_.Ip }) | Select-Object -First 1
+                Write-Host ('  Desde otro equipo, escribe en el Explorador:  \\' + $env:COMPUTERNAME + '\' + $name + '   o   \\' + $ip + '\' + $name) -ForegroundColor Green
+                Write-Host '  Si pide usuario, usa una cuenta de ESTE equipo que tenga contrasena.' -ForegroundColor DarkGray
+            }
+        }
+        '4' {
+            if ($shares.Count -eq 0) { Write-Host '  Este equipo no comparte ninguna carpeta.'; return }
+            for ($i = 0; $i -lt $shares.Count; $i++) { Write-Host ('   {0}. {1}  ->  {2}' -f ($i + 1), $shares[$i].Name, $shares[$i].Path) }
+            foreach ($k in @(Get-Selection (Read-Host '  Numeros a dejar de compartir (ej: 1,2), ENTER = ninguno') $shares.Count)) {
+                Invoke-Live ('Dejar de compartir ' + $shares[$k].Name) 'net.exe' ('share ' + $shares[$k].Name + ' /delete /y')
+            }
+            Write-Host '  Los archivos siguen en su carpeta: solo se quito el acceso desde la red.' -ForegroundColor DarkGray
+        }
+    }
+}
+
+# ---------- 73: reparar el arranque ----------
+function Get-FirmwareType {
+    if ($env:firmware_type) { return [string]$env:firmware_type }
+    if ((@(bcdedit.exe /enum '{current}' 2>$null) -join ' ') -match 'winload\.efi') { return 'UEFI' }
+    return 'Legacy'
+}
+
+function T-BootRepair {
+    Write-Section 'Reparar el arranque de Windows'
+    $fw = Get-FirmwareType
+    $fwTxt = 'UEFI (moderno)'; if ($fw -ne 'UEFI') { $fwTxt = 'BIOS / Legacy (antiguo)' }
+    $re = (@(reagentc.exe /info 2>$null) -join ' ')
+    $reTxt = 'desconocido'
+    if ($re -match '(?i)\b(Enabled|Habilitado|Activado)\b') { $reTxt = 'ACTIVADO' } elseif ($re -match '(?i)\b(Disabled|Deshabilitado|Desactivado)\b') { $reTxt = 'DESACTIVADO' }
+    $loaders = @(bcdedit.exe /enum osloader 2>$null | Where-Object { [string]$_ -match '(?i)winload' }).Count
+    Write-Host ('  Tipo de arranque            : ' + $fwTxt)
+    Write-Host ('  Entorno de recuperacion     : ' + $reTxt)
+    Write-Host ('  Sistemas en el menu de inicio: ' + $loaders)
+    if ($reTxt -eq 'DESACTIVADO') { Write-Host '  Sin entorno de recuperacion, si Windows deja de arrancar no podra repararse solo. Usa la opcion 2.' -ForegroundColor Yellow }
+    if ($loaders -gt 1) { Write-Host '  Hay mas de un sistema en el menu de inicio: si al encender pregunta cual Windows usar, quita los viejos (opcion 3).' -ForegroundColor Yellow }
+    Write-Host ''
+    Write-Host '   1. Reconstruir los archivos de arranque (si quedo un menu de inicio roto o el arranque falla a veces)'
+    Write-Host '   2. Activar el entorno de recuperacion (WinRE)'
+    Write-Host '   3. Quitar sistemas viejos del menu de inicio (abre "Configuracion del sistema" > Arranque)'
+    Write-Host '   4. Guia: que hacer cuando Windows NO arranca'
+    Write-Host '   0. Volver'
+    switch ((Read-Host '  Opcion').Trim()) {
+        '1' {
+            Write-Host '  Se guarda una copia de la configuracion de arranque y se vuelven a crear los archivos de inicio de Windows.' -ForegroundColor DarkGray
+            if (-not (Confirm-Action 'Reconstruir los archivos de arranque?' $false $true)) { return }
+            $bl = @(Get-WmiObject -Namespace 'root\cimv2\Security\MicrosoftVolumeEncryption' -Class Win32_EncryptableVolume -Filter ("DriveLetter='" + $env:SystemDrive + "'") -ErrorAction SilentlyContinue | Where-Object { $_.ProtectionStatus -eq 1 })
+            if ($bl.Count -gt 0) {
+                if (-not $global:IsWin8) { Write-Host '  El disco tiene BitLocker activo: suspendelo antes desde el Panel de control y vuelve a intentar.' -ForegroundColor Yellow; return }
+                Step 'Suspender BitLocker por un reinicio (para que no pida la clave)' { manage-bde.exe -protectors -disable $env:SystemDrive -RebootCount 1 }
+            }
+            $bk = Join-Path $global:LogDir ('Arranque_respaldo_' + (Get-Date -Format 'yyyy-MM-dd_HH-mm') + '.bcd')
+            Step ('Respaldar la configuracion de arranque en ' + $bk) { bcdedit.exe /export $bk }
+            Invoke-Live 'Reconstruir los archivos de arranque' 'bcdboot.exe' ('"' + $env:SystemRoot + '"')
+            if (-not $global:DryRun) { Write-Host ('  Si algo sale mal, se restaura con:  bcdedit /import "' + $bk + '"') -ForegroundColor DarkGray }
+        }
+        '2' {
+            Invoke-Live 'Activar el entorno de recuperacion' 'reagentc.exe' '/enable'
+            if ($global:LastLive -ne 0 -and -not $global:DryRun) { Write-Host '  No se pudo activar: suele faltar el archivo winre.wim. Reparalo con la opcion 25 o con una USB de instalacion.' -ForegroundColor Yellow }
+        }
+        '3' {
+            Write-Host '  En la pestana "Arranque": selecciona el sistema que NO es el actual y pulsa "Eliminar". Nunca borres el que dice "Actual".' -ForegroundColor Yellow
+            Start-Process msconfig.exe
+        }
+        '4' {
+            $g = @(
+                'CUANDO WINDOWS NO ARRANCA',
+                ' 1. Enciende y apaga el equipo 3 veces al ver el logo: aparece "Reparacion automatica" > Opciones avanzadas.',
+                '    (o arranca desde una USB de instalacion de Windows > Reparar el equipo)',
+                ' 2. Solucionar problemas > Opciones avanzadas > "Reparacion de inicio".',
+                ' 3. Si no funciona: "Desinstalar actualizaciones" o "Restaurar sistema" (punto MG Toolkit).',
+                ' 4. Si sigue igual: "Simbolo del sistema" y escribe:',
+                '      diskpart  >  list vol  >  exit       (para saber la letra de Windows, ej: C:)',
+                '      bcdboot C:\Windows                    (reconstruye el arranque en UEFI y BIOS)',
+                '    Solo en BIOS antiguas (Legacy):  bootrec /fixmbr   bootrec /fixboot   bootrec /rebuildbcd',
+                ' 5. Archivos de Windows danados:  sfc /scannow /offbootdir=C:\ /offwindir=C:\Windows',
+                ' 6. Disco con errores:  chkdsk C: /f',
+                'Si nada funciona, respalda los archivos desde una USB booteable antes de reinstalar Windows.')
+            Write-Host ''
+            foreach ($l in $g) { Write-Host ('  ' + $l) }
+            $file = Join-Path $global:LogDir 'Guia - Windows no arranca.txt'
+            Set-Content -LiteralPath $file -Value $g -Encoding ASCII
+            Write-Host ''
+            Write-Host ('  Guia guardada en: ' + $file + '  (pasala a tu celular o imprimela)') -ForegroundColor Green
+        }
+    }
+}
+
+# ---------- 74: reparar la Tienda y sus apps ----------
+function T-StoreRepair {
+    Write-Section 'Reparar la Tienda de Microsoft y sus apps'
+    if (-not $global:IsWin8) { Show-NotSupported 'La Tienda de Microsoft'; return }
+    Write-Host '   1. Limpiar la cache de la Tienda (no abre, no descarga o se queda cargando)'
+    Write-Host '   2. Reinstalar la Tienda'
+    Write-Host '   3. Volver a registrar todas las apps de Windows (Calculadora, Fotos, Configuracion, menu Inicio...)'
+    Write-Host '   0. Volver'
+    switch ((Read-Host '  Opcion').Trim()) {
+        '1' { Step 'Limpiar la cache de la Tienda (se abrira la Tienda al terminar)' { Start-Process -FilePath wsreset.exe -Wait -ErrorAction Stop } }
+        '2' {
+            Step 'Reinstalar la Tienda de Microsoft' {
+                $pk = @(Get-AppxPackage -AllUsers -Name Microsoft.WindowsStore -ErrorAction Stop)
+                if ($pk.Count -eq 0) {
+                    if ($global:WinBuild -ge 22000) { Start-Process -FilePath wsreset.exe -ArgumentList '-i' -Wait; return }
+                    throw 'La Tienda no esta instalada. Descarga "Microsoft Store" desde https://apps.microsoft.com o usa una USB de Windows.'
+                }
+                foreach ($p in $pk) { Add-AppxPackage -DisableDevelopmentMode -Register (Join-Path $p.InstallLocation 'AppXManifest.xml') -ErrorAction Stop }
+            }
+        }
+        '3' {
+            Write-Host '  Tarda varios minutos. Algunas apps abiertas pueden dar error: es normal, se omiten.' -ForegroundColor DarkGray
+            if (-not (Confirm-Action 'Volver a registrar todas las apps?' $true)) { return }
+            if ($global:DryRun) { Write-Host '  [SIM] Volver a registrar todas las apps' -ForegroundColor DarkYellow; return }
+            $pk = @(Get-AppxPackage -AllUsers -ErrorAction SilentlyContinue | Where-Object { $_.InstallLocation -and (Test-Path -LiteralPath (Join-Path $_.InstallLocation 'AppXManifest.xml')) })
+            $ok = 0; $fail = 0; $i = 0
+            foreach ($p in $pk) {
+                if (Test-Cancel) { break }
+                $i++; if ($i % 25 -eq 0) { Write-Host ('   ... ' + $i + ' de ' + $pk.Count) -ForegroundColor DarkGray }
+                try { Add-AppxPackage -DisableDevelopmentMode -Register (Join-Path $p.InstallLocation 'AppXManifest.xml') -ErrorAction Stop; $ok++ } catch { $fail++ }
+            }
+            Write-Host ('  Apps registradas: ' + $ok + '   omitidas: ' + $fail) -ForegroundColor Green
+            Write-Log ('Re-registro de apps: ' + $ok + ' OK, ' + $fail + ' omitidas')
+            Write-Host '  Reinicia el equipo para terminar.' -ForegroundColor Yellow
+        }
+    }
+}
+
+# ---------- 75: reparar Office ----------
+function Get-OutlookPath {
+    try { $p = [string](Get-ItemProperty -Path 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\App Paths\OUTLOOK.EXE' -ErrorAction Stop).'(default)'; if ($p -and (Test-Path -LiteralPath $p)) { return $p } } catch {}
+    return ''
+}
+
+function T-OfficeRepair {
+    Write-Section 'Reparar Microsoft Office'
+    $c2r = Join-Path $env:CommonProgramFiles 'Microsoft Shared\ClickToRun\OfficeClickToRun.exe'
+    $cfg = 'HKLM:\SOFTWARE\Microsoft\Office\ClickToRun\Configuration'
+    $isC2R = ((Test-Path -LiteralPath $c2r) -and (Test-Path -Path $cfg))
+    $olk = Get-OutlookPath
+    if (-not $isC2R -and -not $olk) {
+        $msi = @(Get-InstalledPrograms | Where-Object { $_.Programa -match '^Microsoft Office' })
+        if ($msi.Count -eq 0) { Write-Host '  No se encontro Microsoft Office instalado.' -ForegroundColor Yellow; return }
+    }
+    Write-Host '   1. Reparacion rapida (sin internet, 5 a 10 minutos)'
+    Write-Host '   2. Reparacion en linea (reinstala Office; necesita internet, 30 minutos o mas)'
+    Write-Host '   3. Abrir Outlook en modo seguro (sin complementos: si se cierra o se congela)'
+    Write-Host '   4. Restablecer la vista de Outlook (columnas, paneles o carpetas desordenadas)'
+    Write-Host '   0. Volver'
+    $op = (Read-Host '  Opcion').Trim()
+    if ($op -eq '1' -or $op -eq '2') {
+        if (-not $isC2R) {
+            Write-Host '  Este Office se instalo con el metodo antiguo (MSI): repara desde Programas y caracteristicas.' -ForegroundColor Yellow
+            Write-Host '  Selecciona Microsoft Office > Cambiar > Reparar.' -ForegroundColor Yellow
+            Start-Process appwiz.cpl
+            return
+        }
+        $c = Get-ItemProperty -Path $cfg
+        $plat = [string]$c.Platform; if (-not $plat) { $plat = 'x64' }
+        $cult = [string]$c.ClientCulture; if (-not $cult) { $cult = 'es-es' }
+        $type = 'QuickRepair'; if ($op -eq '2') { $type = 'FullRepair' }
+        if (-not (Confirm-Action 'Se cerraran Word, Excel, Outlook y los demas programas de Office. Guardaste tu trabajo?' $false $true)) { return }
+        Invoke-Live ('Reparar Office (' + $type + ')') $c2r ('scenario=Repair platform=' + $plat + ' culture=' + $cult + ' forceappshutdown=True RepairType=' + $type + ' DisplayLevel=True')
+        if (-not $global:DryRun) { Write-Host '  La reparacion sigue en su propia ventana. Espera a que diga que termino.' -ForegroundColor Green }
+    } elseif ($op -eq '3' -or $op -eq '4') {
+        if (-not $olk) { Write-Host '  No se encontro Outlook instalado.' -ForegroundColor Yellow; return }
+        $arg = '/safe'; if ($op -eq '4') { $arg = '/cleanviews' }
+        Get-Process -Name OUTLOOK -ErrorAction SilentlyContinue | ForEach-Object { Write-Host '  Cerrando Outlook...'; $_.CloseMainWindow() | Out-Null; Start-Sleep -Seconds 5 }
+        Step ('Abrir Outlook ' + $arg) { Invoke-AsUser ('start "" "' + $olk + '" ' + $arg) }
+        if ($op -eq '3') { Write-Host '  Si en modo seguro funciona bien, el problema es un complemento: Archivo > Opciones > Complementos.' -ForegroundColor DarkGray }
+    }
+}
+
+# ---------- 76: reparar el audio ----------
+$audioSrc = @'
+using System;
+using System.Runtime.InteropServices;
+[Guid("5CDF2C82-841E-4546-9722-0CF74078229A"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+interface IAudioEndpointVolume {
+    int f(); int g(); int h(); int i();
+    int SetMasterVolumeLevelScalar(float fLevel, Guid pguidEventContext);
+    int j();
+    int GetMasterVolumeLevelScalar(out float pfLevel);
+    int k(); int l(); int m(); int n();
+    int SetMute([MarshalAs(UnmanagedType.Bool)] bool bMute, Guid pguidEventContext);
+    int GetMute(out bool pbMute);
+}
+[Guid("D666063F-1587-4E43-81F1-B948E807363F"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+interface IMMDevice { int Activate(ref Guid id, int clsCtx, int activationParams, out IAudioEndpointVolume aev); }
+[Guid("A95664D2-9614-4F35-A746-DE8DB63617E6"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+interface IMMDeviceEnumerator { int f(); int GetDefaultAudioEndpoint(int dataFlow, int role, out IMMDevice endpoint); }
+[ComImport, Guid("BCDE0395-E52F-467C-8E3D-C4579291692E")] class MMDeviceEnumeratorComObject { }
+public class MGAudio {
+    static IAudioEndpointVolume Vol() {
+        IMMDeviceEnumerator en = (IMMDeviceEnumerator)(new MMDeviceEnumeratorComObject());
+        IMMDevice dev = null;
+        Marshal.ThrowExceptionForHR(en.GetDefaultAudioEndpoint(0, 1, out dev));
+        IAudioEndpointVolume epv = null;
+        Guid id = typeof(IAudioEndpointVolume).GUID;
+        Marshal.ThrowExceptionForHR(dev.Activate(ref id, 23, 0, out epv));
+        return epv;
+    }
+    public static float GetVolume() { float v; Marshal.ThrowExceptionForHR(Vol().GetMasterVolumeLevelScalar(out v)); return v; }
+    public static void SetVolume(float v) { Marshal.ThrowExceptionForHR(Vol().SetMasterVolumeLevelScalar(v, Guid.Empty)); }
+    public static bool GetMute() { bool m; Marshal.ThrowExceptionForHR(Vol().GetMute(out m)); return m; }
+    public static void SetMute(bool m) { Marshal.ThrowExceptionForHR(Vol().SetMute(m, Guid.Empty)); }
+}
+'@
+function Initialize-Audio { if (-not ('MGAudio' -as [type])) { Add-Type -TypeDefinition $audioSrc } }
+
+function T-AudioRepair {
+    Write-Section 'Reparar el audio (no hay sonido)'
+    $devs = @(Get-CimInstance Win32_SoundDevice -ErrorAction SilentlyContinue)
+    if ($devs.Count -eq 0) { Write-Host '  No hay tarjetas de sonido instaladas: falta el driver de audio (usa la opcion 56 o 49).' -ForegroundColor Red }
+    foreach ($d in $devs) {
+        $col = 'Green'; if ([string]$d.Status -ne 'OK') { $col = 'Red' }
+        Write-Host ('  Tarjeta de sonido: ' + $d.Name + '   [' + $d.Status + ']') -ForegroundColor $col
+    }
+    if (@($devs | Where-Object { [string]$_.Status -ne 'OK' }).Count -gt 0) { Write-Host '  Una tarjeta tiene problemas: reinstala su driver (opcion 56 muestra cual falla).' -ForegroundColor Yellow }
+
+    if ((Get-SvcStartMode 'Audiosrv') -eq 'Disabled') { Step 'Volver a habilitar el servicio de audio (estaba deshabilitado)' { Set-Service -Name Audiosrv -StartupType Automatic -ErrorAction Stop } }
+    if ((Get-SvcStartMode 'AudioEndpointBuilder') -eq 'Disabled') { Step 'Volver a habilitar el servicio de dispositivos de audio' { Set-Service -Name AudioEndpointBuilder -StartupType Automatic -ErrorAction Stop } }
+    Step 'Reiniciar los servicios de audio' {
+        Stop-Service -Name Audiosrv -Force -ErrorAction SilentlyContinue
+        Restart-Service -Name AudioEndpointBuilder -Force -ErrorAction Stop
+        Start-Service -Name Audiosrv -ErrorAction Stop
+    }
+    if (-not $global:DryRun) {
+        Start-Sleep -Seconds 2
+        try {
+            Initialize-Audio
+            $mute = [MGAudio]::GetMute(); $vol = [math]::Round([MGAudio]::GetVolume() * 100)
+            Write-Host ('  Salida de audio predeterminada: volumen ' + $vol + '%   silenciado: ' + (Get-SiNo $mute))
+            if ($mute -and (Confirm-Action 'El sonido esta SILENCIADO. Quitar el silencio?' $true)) { Step 'Quitar el silencio' { [MGAudio]::SetMute($false) } }
+            if ($vol -lt 10 -and (Confirm-Action 'El volumen esta casi en cero. Subirlo a 50%?' $true)) { Step 'Subir el volumen a 50%' { [MGAudio]::SetVolume(0.5) } }
+        } catch { Write-Host '  No hay ninguna salida de audio activa (bocinas o audifonos desconectados o deshabilitados).' -ForegroundColor Yellow }
+    }
+    Write-Host ''
+    Write-Host '  Si sigue sin sonido: revisa que la salida correcta este elegida (bocinas, audifonos o el monitor/TV por HDMI).' -ForegroundColor DarkGray
+    if (Confirm-Action 'Abrir la ventana de Sonido para elegir la salida?') { Start-Process control.exe -ArgumentList 'mmsys.cpl' }
+}
+
+# ---------- 77: dispositivos fantasma ----------
+function T-GhostDevices {
+    Write-Section 'Quitar dispositivos fantasma (desconectados)'
+    if (-not (Test-Cmd 'Get-PnpDevice')) { Show-NotSupported 'Ver dispositivos desconectados'; Write-Host '  Administrador de dispositivos > Ver > Mostrar dispositivos ocultos.' -ForegroundColor DarkGray; return }
+    Write-Host '  Son dispositivos que ya no estan conectados (memorias, impresoras, monitores, adaptadores viejos).' -ForegroundColor DarkGray
+    Write-Host '  Quitarlos arregla puertos COM ocupados, adaptadores de red "#2" y USB que no se reconocen. Si los vuelves' -ForegroundColor DarkGray
+    Write-Host '  a conectar, Windows los instala otra vez solo.' -ForegroundColor DarkGray
+    $names = @{ USB = 'USB'; DiskDrive = 'Discos y memorias'; WPD = 'Celulares y camaras'; Net = 'Adaptadores de red'; Ports = 'Puertos COM'; Monitor = 'Monitores'
+                HIDClass = 'Dispositivos HID'; Mouse = 'Mouse'; Keyboard = 'Teclados'; Image = 'Camaras y escaneres'; Camera = 'Camaras'; MEDIA = 'Audio'; AudioEndpoint = 'Salidas de audio'
+                Bluetooth = 'Bluetooth'; Printer = 'Impresoras'; PrintQueue = 'Colas de impresion'; Volume = 'Volumenes de disco'; SmartCardReader = 'Lectores de tarjetas'; CDROM = 'Unidades de CD/DVD' }
+    $ghost = @(Get-PnpDevice -ErrorAction SilentlyContinue | Where-Object { $names.ContainsKey([string]$_.Class) -and ($_.Present -eq $false -or ($null -eq $_.Present -and [string]$_.Status -eq 'Unknown')) })
+    if ($ghost.Count -eq 0) { Write-Host '  No hay dispositivos fantasma.' -ForegroundColor Green; return }
+    Write-Host ''
+    foreach ($g in @($ghost | Group-Object Class | Sort-Object Count -Descending)) { Write-Host ('   {0,-24} {1}' -f $names[$g.Name], $g.Count) }
+    Write-Host ('   TOTAL: ' + $ghost.Count) -ForegroundColor White
+    if ($global:WinBuild -lt 19041) { Show-NotSupported 'Quitarlos automaticamente (necesita Windows 10 version 2004 o superior)'; Write-Host '  Quitalos en: Administrador de dispositivos > Ver > Mostrar dispositivos ocultos.' -ForegroundColor DarkGray; return }
+    if (-not (Confirm-Action ('Quitar los ' + $ghost.Count + ' dispositivos desconectados?') $true)) { return }
+    if ($global:DryRun) { Write-Host ('  [SIM] Se quitarian ' + $ghost.Count + ' dispositivos') -ForegroundColor DarkYellow; return }
+    $ok = 0; $fail = 0
+    foreach ($d in $ghost) {
+        if (Test-Cancel) { break }
+        $null = pnputil.exe /remove-device $d.InstanceId 2>&1
+        if ($LASTEXITCODE -eq 0) { $ok++ } else { $fail++ }
+    }
+    $global:LASTEXITCODE = 0
+    Write-Host ('  Quitados: ' + $ok + '   no se pudieron quitar: ' + $fail) -ForegroundColor Green
+    Write-Log ('Dispositivos fantasma: ' + $ok + ' quitados, ' + $fail + ' fallidos')
+    Add-Result 'OK' 'Quitar dispositivos fantasma' ($ok.ToString() + ' quitados')
+}
+
+# ---------- 78: perfil temporal de usuario ----------
+function T-TempProfile {
+    Write-Section 'Reparar perfil temporal de usuario'
+    Write-Host '  Sintoma: el usuario entra y su escritorio aparece vacio, con el aviso "Se inicio sesion con un perfil temporal".' -ForegroundColor DarkGray
+    $pl = 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\ProfileList'
+    $keys = @(Get-ChildItem -Path $pl -ErrorAction SilentlyContinue | Where-Object { $_.PSChildName -match '^S-1-5-21-' })
+    $loaded = @{}; foreach ($u in @(Get-CimInstance Win32_UserProfile -ErrorAction SilentlyContinue)) { if ($u.Loaded) { $loaded[[string]$u.SID] = $true } }
+    $bySid = @{}
+    foreach ($k in $keys) {
+        $sid = $k.PSChildName -replace '\.bak$', ''
+        if (-not $bySid.ContainsKey($sid)) { $bySid[$sid] = New-Object PSObject -Property @{ Sid = $sid; Normal = $null; Bak = $null } }
+        if ($k.PSChildName -like '*.bak') { $bySid[$sid].Bak = $k } else { $bySid[$sid].Normal = $k }
+    }
+    $rows = @(); $fix = @()
+    foreach ($e in $bySid.Values) {
+        $user = $e.Sid; try { $user = (New-Object Security.Principal.SecurityIdentifier($e.Sid)).Translate([Security.Principal.NTAccount]).Value } catch {}
+        $pN = ''; if ($e.Normal) { $pN = [string](Get-ItemProperty -Path $e.Normal.PSPath).ProfileImagePath }
+        $pB = ''; if ($e.Bak) { $pB = [string](Get-ItemProperty -Path $e.Bak.PSPath).ProfileImagePath }
+        $st = 'Bien'; $dir = $pN
+        if ($e.Bak) {
+            $dir = $pB
+            if (-not (Test-Path -LiteralPath $pB)) { $st = 'Perfil .bak sin carpeta (revisar a mano)' }
+            else { $st = 'PERFIL TEMPORAL (se puede reparar)'; $fix += $e }
+        } elseif ($pN -match '\\TEMP(\.|$)') { $st = 'Apunta a la carpeta TEMP (revisar a mano)' }
+        elseif ($pN -and -not (Test-Path -LiteralPath ([Environment]::ExpandEnvironmentVariables($pN)))) { $st = 'La carpeta del perfil no existe' }
+        if ($loaded.ContainsKey($e.Sid)) { $st += ' - sesion abierta' }
+        $rows += (New-Object PSObject -Property @{ Usuario = $user; Carpeta = $dir; Estado = $st })
+    }
+    $rows | Sort-Object Usuario | Select-Object Usuario, Carpeta, Estado | Show-Table
+    if ($fix.Count -eq 0) {
+        Write-Host '  Ningun perfil esta danado de la forma que se puede reparar aqui.' -ForegroundColor Green
+        if (@($rows | Where-Object { $_.Estado -like 'La carpeta*' }).Count -gt 0) {
+            Write-Host '  Hay perfiles sin carpeta (cuentas borradas a medias). Se quitan en: Propiedades del sistema > Perfiles de usuario.' -ForegroundColor DarkGray
+            if (Confirm-Action 'Abrir Perfiles de usuario?') { Start-Process rundll32.exe -ArgumentList 'sysdm.cpl,EditUserProfiles' }
+        }
+        return
+    }
+    foreach ($e in $fix) {
+        if ($loaded.ContainsKey($e.Sid)) {
+            Write-Host '  Ese usuario tiene la sesion abierta. Cierra su sesion (o reinicia), entra con OTRA cuenta de administrador' -ForegroundColor Yellow
+            Write-Host '  y vuelve a usar esta opcion.' -ForegroundColor Yellow
+            continue
+        }
+        if (-not (Confirm-Action ('Reparar el perfil de ' + $e.Sid + '? (se guarda una copia del registro antes)') $false $true)) { continue }
+        $bk = Join-Path $global:LogDir ('Perfiles_respaldo_' + (Get-Date -Format 'yyyy-MM-dd_HH-mm-ss') + '.reg')
+        Step ('Respaldar la lista de perfiles en ' + $bk) { reg.exe export 'HKLM\SOFTWARE\Microsoft\Windows NT\CurrentVersion\ProfileList' $bk /y }
+        if ($global:LASTEXITCODE -ne 0 -and -not $global:DryRun) { Write-Host '  No se pudo hacer la copia: no se cambia nada.' -ForegroundColor Red; continue }
+        if ($e.Normal) { Step 'Quitar la entrada del perfil temporal' { Remove-Item -Path $e.Normal.PSPath -Recurse -Force -ErrorAction Stop } }
+        Step 'Recuperar el perfil original (.bak)' { Rename-Item -Path $e.Bak.PSPath -NewName $e.Sid -ErrorAction Stop }
+        Step 'Poner el perfil como sano (RefCount y State en 0)' {
+            $k = Join-Path $pl $e.Sid
+            New-ItemProperty -Path $k -Name RefCount -Value 0 -PropertyType DWord -Force | Out-Null
+            New-ItemProperty -Path $k -Name State -Value 0 -PropertyType DWord -Force | Out-Null
+        }
+        if (-not $global:DryRun) { Write-Host '  Listo. Reinicia el equipo y entra con ese usuario: deberia ver su escritorio de siempre.' -ForegroundColor Green }
+    }
+}
+
+# ---------- 79: desinstalar programas ----------
+function Test-ProgramInstalled([string]$name) { return (@(Get-InstalledPrograms | Where-Object { $_.Programa -eq $name }).Count -gt 0) }
+
+function T-Uninstall {
+    Write-Section 'Desinstalar programas'
+    $all = @(Get-InstalledPrograms | Where-Object { $_.Desinstalar })
+    $q = (Read-Host '  Escribe parte del nombre para buscar (ENTER = ver todos)').Trim()
+    $list = @($all | Where-Object { -not $q -or $_.Programa.IndexOf($q, [StringComparison]::OrdinalIgnoreCase) -ge 0 })
+    if ($list.Count -eq 0) { Write-Host '  No se encontro ningun programa con ese nombre.' -ForegroundColor Yellow; return }
+    for ($i = 0; $i -lt $list.Count; $i++) {
+        $p = $list[$i]; $n = $p.Programa; if ($n.Length -gt 55) { $n = $n.Substring(0, 55) }
+        Write-Host ('  {0,3}. {1,-56} {2,-14} {3}' -f ($i + 1), $n, $p.Version, $p.Tamano)
+    }
+    Write-Host ''
+    $idx = @(Get-Selection (Read-Host '  Numeros a desinstalar (ej: 1,3), ENTER = ninguno') $list.Count '#')
+    $useWinget = ($global:IsWin10 -and (Test-Cmd 'winget'))
+    foreach ($k in $idx) {
+        if (Test-Cancel) { break }
+        $p = $list[$k]
+        if (-not (Confirm-Action ('Desinstalar "' + $p.Programa + '"?') $false $true)) { continue }
+        $done = $false
+        if ($useWinget) {
+            Invoke-Live ('Desinstalar con winget: ' + $p.Programa) 'winget' ('uninstall --name "' + $p.Programa + '" --exact --accept-source-agreements')
+            $done = ($global:LastLive -eq 0)
+        }
+        if (-not $done) {
+            $cmd = [string]$p.Desinstalar
+            if ($cmd -match '(?i)msiexec') { $cmd = $cmd -replace '(?i)/I\s*\{', '/X{' }
+            elseif ($cmd -notmatch '^\s*"' -and $cmd -match '^\s*(.+?\.exe)(.*)$' -and $matches[1].Contains(' ')) { $cmd = '"' + $matches[1] + '"' + $matches[2] }
+            Invoke-Live ('Abrir el desinstalador de ' + $p.Programa + ' (sigue los pasos en su ventana)') 'cmd.exe' ('/c "' + $cmd + '"')
+        }
+        if (-not $global:DryRun) {
+            if (Test-ProgramInstalled $p.Programa) { Write-Host '     Sigue apareciendo como instalado: puede pedir reiniciar o terminar en su propia ventana.' -ForegroundColor Yellow }
+            else { Write-Host ('     ' + $p.Programa + ' se desinstalo.') -ForegroundColor Green }
+        }
+    }
+}
+
+# ---------- 80: cache de Teams y Outlook ----------
+function T-AppCache {
+    Write-Section 'Borrar la cache de Teams y Outlook'
+    Write-Host '  Arregla Teams que no carga, mensajes que no aparecen, y adjuntos de Outlook que no se abren.' -ForegroundColor DarkGray
+    Write-Host '  No borra correos, chats, contactos ni las sugerencias de direcciones. Teams pedira iniciar sesion otra vez.' -ForegroundColor DarkGray
+    $procs = @(Get-Process -Name 'ms-teams', 'Teams', 'OUTLOOK' -ErrorAction SilentlyContinue)
+    if ($procs.Count -gt 0) {
+        Write-Host ('  Abiertos ahora: ' + ((@($procs | ForEach-Object { $_.ProcessName } | Select-Object -Unique)) -join ', '))
+        if (Confirm-Action 'Cerrarlos para poder limpiar? (guarda lo que estes escribiendo)' $true) {
+            Step 'Cerrar Teams y Outlook' { $procs | Stop-Process -Force -ErrorAction SilentlyContinue; Start-Sleep -Seconds 3 }
+        }
+    }
+    $u = "$env:SystemDrive\Users\*"
+    $classic = @()
+    foreach ($f in @('Cache', 'Code Cache', 'GPUCache', 'blob_storage', 'databases', 'IndexedDB', 'Local Storage', 'tmp', 'Service Worker\CacheStorage')) { $classic += ("$u\AppData\Roaming\Microsoft\Teams\" + $f) }
+    Clear-Folder 'Cache de Teams clasico' $classic
+    Clear-Folder 'Cache del Teams nuevo' @("$u\AppData\Local\Packages\MSTeams_8wekyb3d8bbwe\LocalCache\Microsoft\MSTeams")
+    Clear-Folder 'Adjuntos temporales de Outlook' @("$u\AppData\Local\Microsoft\Windows\INetCache\Content.Outlook", "$u\AppData\Local\Microsoft\Windows\Temporary Internet Files\Content.Outlook")
+}
+
+# ---------- 81: BIOS y soporte del fabricante ----------
+function Get-SupportUrl([string]$mfr, [string]$model, [string]$serial) {
+    $q = [uri]::EscapeDataString(($mfr + ' ' + $model + ' drivers bios').Trim())
+    if ($mfr -match '(?i)dell') { if ($serial) { return 'https://www.dell.com/support/home/product-support/servicetag/' + $serial } return 'https://www.dell.com/support' }
+    if ($mfr -match '(?i)\bhp\b|hewlett') { return 'https://support.hp.com/drivers' }
+    if ($mfr -match '(?i)lenovo') { return 'https://pcsupport.lenovo.com/' }
+    if ($mfr -match '(?i)acer') { return 'https://www.acer.com/support' }
+    if ($mfr -match '(?i)asus') { return 'https://www.asus.com/support/' }
+    if ($mfr -match '(?i)micro-star|\bmsi\b') { return 'https://www.msi.com/support' }
+    if ($mfr -match '(?i)gigabyte') { return 'https://www.gigabyte.com/Support' }
+    if ($mfr -match '(?i)asrock') { return 'https://www.asrock.com/support/index.asp' }
+    if ($mfr -match '(?i)toshiba|dynabook') { return 'https://support.dynabook.com/' }
+    if ($mfr -match '(?i)samsung') { return 'https://www.samsung.com/support/' }
+    if ($mfr -match '(?i)microsoft') { return 'https://support.microsoft.com/surface' }
+    if ($mfr -match '(?i)huawei') { return 'https://consumer.huawei.com/support/' }
+    return 'https://www.google.com/search?q=' + $q
+}
+
+function T-BiosInfo {
+    Write-Section 'BIOS y soporte del fabricante'
+    $b = Get-CimInstance Win32_BIOS; $cs = Get-CimInstance Win32_ComputerSystem; $bb = @(Get-CimInstance Win32_BaseBoard)[0]
+    $mfr = ([string]$cs.Manufacturer).Trim(); $model = ([string]$cs.Model).Trim()
+    if ($mfr -match '(?i)o\.e\.m|system manufacturer|to be filled|default') { $mfr = ([string]$bb.Manufacturer).Trim(); $model = ([string]$bb.Product).Trim() }
+    $serial = ([string]$b.SerialNumber).Trim(); if ($serial -match '(?i)o\.e\.m|default|^0+$|system serial') { $serial = '' }
+    $rel = $b.ReleaseDate; $age = -1; $relTxt = '?'
+    if ($rel -is [datetime]) { $relTxt = $rel.ToString('dd/MM/yyyy'); $age = [math]::Floor(((Get-Date) - $rel).TotalDays / 365) }
+    $fw = Get-FirmwareType
+    $sb = 'No disponible'
+    if ($fw -eq 'UEFI') { try { if (Confirm-SecureBootUEFI -ErrorAction Stop) { $sb = 'Activado' } else { $sb = 'DESACTIVADO' } } catch { $sb = 'No se pudo leer' } }
+    $tpm = 'No detectado'
+    try { $t = @(Get-CimInstance -Namespace 'root\cimv2\Security\MicrosoftTpm' -ClassName Win32_Tpm -ErrorAction Stop)[0]; if ($t) { $tpm = 'Version ' + ([string]$t.SpecVersion).Split(',')[0].Trim() } } catch {}
+    Write-Host ('  Fabricante      : ' + $mfr)
+    Write-Host ('  Modelo          : ' + $model)
+    Write-Host ('  Numero de serie : ' + $serial)
+    Write-Host ('  Placa base      : ' + $bb.Manufacturer + ' ' + $bb.Product)
+    Write-Host ('  BIOS            : ' + $b.SMBIOSBIOSVersion + '  (' + $b.Manufacturer + ', del ' + $relTxt + ')')
+    Write-Host ('  Tipo de arranque: ' + $fw + '   |   Arranque seguro: ' + $sb + '   |   TPM: ' + $tpm)
+    Write-Log ('BIOS: ' + $mfr + ' ' + $model + ' ' + $b.SMBIOSBIOSVersion + ' ' + $relTxt)
+    if ($age -ge 3) { Write-Host ('  La BIOS tiene ' + $age + ' anos. Revisa si hay una version nueva: corrige fallas, seguridad y compatibilidad.') -ForegroundColor Yellow }
+    Write-Host ''
+    Write-Host '  Para actualizar la BIOS: usa SOLO el programa del fabricante, con el cargador conectado y sin apagar el equipo.' -ForegroundColor DarkGray
+    $url = Get-SupportUrl $mfr $model $serial
+    Write-Host ('  Soporte y drivers: ' + $url)
+    if ($serial) { Write-Host ('  En la pagina te pediran el numero de serie: ' + $serial) -ForegroundColor DarkGray }
+    if (Confirm-Action 'Abrir la pagina de soporte del fabricante?') { Start-Process $url }
+}
+
+# ---------- 82: encendidos y apagados inesperados ----------
+function T-PowerEvents {
+    Write-Section 'Encendidos, apagados y reinicios inesperados (ultimos 30 dias)'
+    $os = Get-CimInstance Win32_OperatingSystem
+    if ($os.LastBootUpTime -is [datetime]) {
+        $up = (Get-Date) - $os.LastBootUpTime
+        Write-Host ('  Encendido desde: ' + $os.LastBootUpTime.ToString('dd/MM/yyyy HH:mm') + '  (hace ' + [math]::Floor($up.TotalDays) + ' dias y ' + $up.Hours + ' horas)')
+        if ($up.TotalDays -ge 7) { Write-Host '  Lleva mas de una semana sin reiniciarse. "Apagar" con inicio rapido no cuenta: usa "Reiniciar" de vez en cuando.' -ForegroundColor Yellow }
+    }
+    $since = (Get-Date).AddDays(-30)
+    $ev = @(Get-Ev @{ LogName = 'System'; Id = @(41, 1074, 6005, 6006, 6008); StartTime = $since } | Where-Object {
+        ($_.Id -eq 41 -and $_.ProviderName -eq 'Microsoft-Windows-Kernel-Power') -or ($_.Id -eq 1074 -and $_.ProviderName -eq 'User32') -or ($_.Id -ge 6005 -and $_.ProviderName -eq 'EventLog') })
+    $rows = @(); $bad = 0; $bsod = 0
+    foreach ($e in $ev) {
+        $que = ''; $det = ''
+        switch ($e.Id) {
+            6005 { $que = 'Encendido' }
+            6006 { $que = 'Apagado normal' }
+            6008 { $que = 'APAGADO INESPERADO'; $det = 'Windows no se apago bien' }
+            41 {
+                $que = 'REINICIO SIN APAGAR BIEN'; $bad++
+                $bc = 0; try { $bc = [int64]$e.Properties[0].Value } catch {}
+                if ($bc -ne 0) { $det = 'pantalla azul (codigo 0x' + $bc.ToString('X') + ')'; $bsod++ } else { $det = 'se fue la luz, se apago con el boton o se congelo' }
+            }
+            1074 {
+                $p = $e.Properties
+                $proc = ''; try { $proc = Split-Path -Path (([string]$p[0].Value) -replace '\s*\(.*\)$', '') -Leaf } catch {}
+                $que = ([string]$p[4].Value); if (-not $que) { $que = 'Apagado / reinicio' }
+                $det = ([string]$p[6].Value + ' con ' + $proc + ': ' + [string]$p[2].Value).Trim()
+            }
+        }
+        if ($det.Length -gt 90) { $det = $det.Substring(0, 90) }
+        $rows += (New-Object PSObject -Property @{ Fecha = $e.TimeCreated; Que = $que; Detalle = $det })
+    }
+    if ($rows.Count -eq 0) { Write-Host '  No hay eventos de encendido o apagado registrados en los ultimos 30 dias.'; return }
+    $rows | Sort-Object Fecha -Descending | Select-Object -First 30 | Select-Object @{ N = 'Fecha'; E = { $_.Fecha.ToString('dd/MM/yyyy HH:mm') } }, @{ N = 'Que paso'; E = { $_.Que } }, Detalle | Show-Table
+    Write-Host ('  Apagados inesperados en 30 dias: ' + $bad + '   (con pantalla azul: ' + $bsod + ')')
+    Write-Log ('Apagados inesperados 30 dias: ' + $bad + ', pantallas azules: ' + $bsod)
+    if ($bad -eq 0) { Write-Host '  El equipo se apaga y enciende de forma normal.' -ForegroundColor Green }
+    elseif ($bad -ge 3) {
+        Write-Host '  Se apaga solo con frecuencia. Revisa en este orden:' -ForegroundColor Yellow
+        Write-Host '   - Fuente de poder o cargador, y la conexion electrica (regulador / no-break).' -ForegroundColor Yellow
+        Write-Host '   - Temperatura: polvo en ventiladores y pasta termica (se apaga al calentarse).' -ForegroundColor Yellow
+        if ($bsod -gt 0) { Write-Host '   - Pantallas azules: opcion 55 para ver la causa, y 33 para probar la RAM.' -ForegroundColor Yellow }
+        Write-Host '   - Bateria gastada en laptops: opcion 35.' -ForegroundColor Yellow
+    }
+}
+
+# ---------- 83: migrar a otro equipo ----------
+function T-Migrate {
+    Write-Section 'Migrar a otro equipo'
+    Write-Host '   1. Guardar todo de ESTE equipo en una USB o disco (equipo VIEJO)'
+    Write-Host '   2. Restaurar en ESTE equipo desde la USB (equipo NUEVO)'
+    Write-Host '   0. Volver'
+    $wg = ($global:IsWin10 -and (Test-Cmd 'winget'))
+    switch ((Read-Host '  Opcion').Trim()) {
+        '1' {
+            $base = Select-Destination 'la migracion'
+            if (-not $base) { Write-Host '  Cancelado.'; return }
+            $dest = Join-Path $base ('Migracion_' + $env:COMPUTERNAME + '_' + (Get-Date -Format 'yyyy-MM-dd'))
+            Step ('Crear carpeta ' + $dest) { New-Item -ItemType Directory -Path $dest -Force | Out-Null }
+            Step 'Guardar la lista de programas instalados' {
+                $t = Get-InstalledPrograms | Select-Object Programa, Version, Fabricante | Format-Table -AutoSize | Out-String -Width 250
+                @(('PROGRAMAS DE ' + $env:COMPUTERNAME + ' - ' + (Get-Date -Format 'dd/MM/yyyy')), '', $t) | Out-File -FilePath (Join-Path $dest 'Programas.txt') -Encoding UTF8
+            }
+            if ($wg) { Invoke-Live 'Guardar los programas para reinstalarlos solos (winget)' 'winget' ('export -o "' + (Join-Path $dest 'programas_winget.json') + '" --accept-source-agreements') }
+            Step 'Guardar impresoras y unidades de red' {
+                $l = @('IMPRESORAS (instalalas en el equipo nuevo):')
+                foreach ($p in @(Get-CimInstance Win32_Printer | Where-Object { $_.Name -notmatch 'PDF|XPS|OneNote|Fax' })) { $l += ('  - ' + $p.Name + '   puerto: ' + $p.PortName + '   driver: ' + $p.DriverName) }
+                $l += @('', 'UNIDADES DE RED (conectalas con la opcion 72):')
+                foreach ($m in @(Get-MappedDrives)) { $l += ('  - ' + $m.Letra + '  ' + $m.Ruta) }
+                Set-Content -LiteralPath (Join-Path $dest 'Impresoras y unidades de red.txt') -Value $l -Encoding UTF8
+            }
+            if ((Get-Service -Name WlanSvc -ErrorAction SilentlyContinue) -and (Confirm-Action 'Guardar las redes WiFi con sus contrasenas?' $true)) {
+                $wd = Join-Path $dest 'WiFi'
+                Step 'Crear carpeta WiFi' { New-Item -ItemType Directory -Path $wd -Force | Out-Null }
+                Invoke-Live 'Exportar redes WiFi' 'netsh.exe' ('wlan export profile key=clear folder="' + $wd + '"')
+            }
+            if ($global:IsWin81 -and (Confirm-Action 'Guardar tambien los drivers? (solo sirven si el equipo nuevo es del MISMO modelo)')) {
+                $dd = Join-Path $dest 'Drivers'
+                Step 'Crear carpeta Drivers' { New-Item -ItemType Directory -Path $dd -Force | Out-Null }
+                if ($global:IsWin10) { Invoke-Live 'Copiar drivers' 'pnputil.exe' ('/export-driver * "' + $dd + '"') } else { Invoke-Live 'Copiar drivers' 'dism.exe' ('/Online /Export-Driver /Destination:"' + $dd + '"') }
+            }
+            if (Confirm-Action 'Copiar los archivos del usuario (Escritorio, Documentos, Imagenes, favoritos...)?' $true) { T-BackupFiles $dest }
+            if ($global:DryRun) { return }
+            Set-Content -LiteralPath (Join-Path $dest 'LEEME.txt') -Encoding ASCII -Value @(
+                'MIGRACION - MG Toolkit',
+                ('Equipo viejo: ' + $env:COMPUTERNAME + '   Fecha: ' + (Get-Date -Format 'dd/MM/yyyy HH:mm')),
+                '',
+                'EN EL EQUIPO NUEVO: abre MG Toolkit > opcion 83 > 2 y escribe la ruta de esta carpeta.',
+                'Reinstala los programas, las redes WiFi, los drivers (mismo modelo) y copia los archivos sin reemplazar nada.',
+                'La carpeta WiFi tiene contrasenas visibles: borrala al terminar.')
+            Write-Host ''
+            Write-Host ('  Migracion guardada en: ' + $dest) -ForegroundColor Green
+        }
+        '2' {
+            $src = (Read-Host '  Ruta de la carpeta de migracion (ej: E:\Migracion_PC-VIEJA_2026-11-22)').Trim().Trim('"')
+            if (-not $src -or -not (Test-Path -LiteralPath $src)) { Write-Host '  Esa carpeta no existe.' -ForegroundColor Red; return }
+            $json = Join-Path $src 'programas_winget.json'
+            if (Test-Path -LiteralPath $json) {
+                if (-not $wg) { Write-Host '  winget no esta disponible: instala los programas de la lista "Programas.txt" a mano.' -ForegroundColor Yellow }
+                elseif (Confirm-Action 'Reinstalar los programas del equipo viejo? (tarda segun la cantidad)' $true) {
+                    Invoke-Live 'Instalar programas con winget' 'winget' ('import -i "' + $json + '" --accept-source-agreements --accept-package-agreements --ignore-unavailable')
+                }
+            }
+            $wd = Join-Path $src 'WiFi'
+            if ((Test-Path -LiteralPath $wd) -and (Test-WifiReady) -and (Confirm-Action 'Agregar las redes WiFi del equipo viejo?' $true)) { Import-WifiFolder $wd }
+            $dd = Join-Path $src 'Drivers'
+            if ((Test-Path -LiteralPath $dd) -and (Confirm-Action 'Instalar los drivers del equipo viejo? (SOLO si es el mismo modelo)')) {
+                if ($global:IsWin10) { Invoke-Live 'Instalar drivers' 'pnputil.exe' ('/add-driver "' + (Join-Path $dd '*.inf') + '" /subdirs /install') }
+                else { Write-Host ('  En esta version usa la opcion 24 > 2 con la carpeta: ' + $dd) -ForegroundColor Yellow }
+            }
+            $bk = @(Get-ChildItem -LiteralPath $src -Directory -Filter 'Respaldo_*' -ErrorAction SilentlyContinue | Select-Object -First 1)
+            if ($bk.Count -gt 0 -and (Confirm-Action ('Copiar los archivos a las carpetas de ' + $env:USERNAME + '? (no reemplaza los que ya existan)') $true)) {
+                $map = @{ 'Escritorio' = [Environment]::GetFolderPath('Desktop'); 'Documentos' = [Environment]::GetFolderPath('MyDocuments'); 'Imagenes' = [Environment]::GetFolderPath('MyPictures')
+                          'Musica' = [Environment]::GetFolderPath('MyMusic'); 'Videos' = (Join-Path $env:USERPROFILE 'Videos'); 'Descargas' = (Join-Path $env:USERPROFILE 'Downloads') }
+                foreach ($k in $map.Keys) {
+                    $from = Join-Path $bk[0].FullName $k
+                    if (-not (Test-Path -LiteralPath $from)) { continue }
+                    $rc = '"' + $from + '" "' + $map[$k] + '" /E /XC /XN /XO /R:1 /W:1 /XJ /NP /NDL /NFL'
+                    if ($global:DryRun) { $rc += ' /L'; Write-Host ('  [SIM] Copiar ' + $k + ' (solo lista)') -ForegroundColor DarkYellow } else { Write-Host ('  -> Copiando ' + $k + '...') }
+                    $p = Start-Process -FilePath robocopy.exe -ArgumentList $rc -NoNewWindow -Wait -PassThru
+                    if ($p.ExitCode -ge 8) { $global:Warnings++; Add-Result 'AVISO' ('Restaurar ' + $k) ('robocopy codigo ' + $p.ExitCode) } else { Add-Result 'OK' ('Restaurar ' + $k) '' }
+                }
+                $fav = Join-Path $bk[0].FullName 'Favoritos de navegadores'
+                if (Test-Path -LiteralPath $fav) { Write-Host ('  Los favoritos de los navegadores estan en: ' + $fav + ' (ver LEEME.txt del respaldo).') -ForegroundColor DarkGray }
+            }
+            $pr = Join-Path $src 'Impresoras y unidades de red.txt'
+            if (Test-Path -LiteralPath $pr) { Write-Host ''; Get-Content -LiteralPath $pr | ForEach-Object { Write-Host ('  ' + $_) } }
+            Write-Host ''
+            Write-Host '  Migracion terminada. Revisa que todo este en su lugar y borra la carpeta WiFi de la USB.' -ForegroundColor Green
+        }
+    }
+}
+
+# ---------- 84: hoja de servicio para el cliente ----------
+function Get-Snapshot {
+    $ram = Get-RamStatus
+    $ini = -1; try { $ini = @(Get-StartupEntries | Where-Object { $_.Estado -eq 'Activo' }).Count } catch {}
+    return (New-Object PSObject -Property @{ Libre = (Get-FreeBytes); RamLibre = $ram.Libre; RamTotal = $ram.Total; Inicio = $ini; Hora = (Get-Date) })
+}
+
+function T-ServiceSheet {
+    Write-Section 'Hoja de servicio para el cliente'
+    Write-Host '  Resume lo que se hizo en esta sesion de MG Toolkit, con el estado antes y despues, lista para imprimir o enviar.' -ForegroundColor DarkGray
+    $cliente  = (Read-Host '  Nombre del cliente (ENTER = dejar en blanco)').Trim()
+    $tecnico  = (Read-Host '  Nombre del tecnico (ENTER = dejar en blanco)').Trim()
+    $problema = (Read-Host '  Problema que reporto el cliente').Trim()
+    $obs      = (Read-Host '  Observaciones (ENTER = se ponen las recomendaciones del diagnostico)').Trim()
+    $after = Get-Snapshot
+    $before = $global:Before
+    $cs = Get-CimInstance Win32_ComputerSystem; $os = Get-CimInstance Win32_OperatingSystem; $bios = Get-CimInstance Win32_BIOS
+    $cpu = ([string](@(Get-CimInstance Win32_Processor)[0].Name)).Trim()
+    $ramGB = [math]::Round([double]$cs.TotalPhysicalMemory / 1GB)
+    $tasks = @($global:Session)
+
+    $css = @'
+body{font-family:'Segoe UI',Arial,sans-serif;background:#f4f5f7;color:#1f2328;margin:0;padding:24px 16px}
+.wrap{max-width:900px;margin:0 auto;background:#fff;border:1px solid #d0d7de;border-radius:10px;padding:28px 32px}
+h1{margin:0;font-size:24px}
+.sub{color:#59636e;margin:4px 0 20px}
+h2{font-size:16px;margin:26px 0 8px;border-bottom:2px solid #d0d7de;padding-bottom:5px;text-transform:uppercase;letter-spacing:.4px}
+table{width:100%;border-collapse:collapse;font-size:14px}
+th,td{padding:7px 9px;border-bottom:1px solid #eaeef2;text-align:left;vertical-align:top}
+th{background:#f6f8fa;font-weight:600}
+.k{width:190px;color:#59636e}
+.b{display:inline-block;padding:2px 8px;border-radius:10px;font-size:12px;font-weight:700}
+.OK{background:#dafbe1;color:#1a7f37}.AVISO{background:#fff8c5;color:#9a6700}.ERROR{background:#ffebe9;color:#cf222e}.CANCELADA{background:#eaeef2;color:#59636e}
+.box{border:1px solid #d0d7de;border-radius:8px;padding:12px 14px;min-height:40px;white-space:pre-wrap}
+.firmas{display:flex;gap:40px;margin-top:60px}
+.firmas div{flex:1;border-top:1px solid #1f2328;padding-top:6px;text-align:center;color:#59636e;font-size:13px}
+.foot{color:#59636e;font-size:12px;margin-top:28px}
+@media print{body{background:#fff;padding:0}.wrap{border:0}}
+'@
+    $h = New-Object System.Text.StringBuilder
+    $add = { param($s) [void]$h.AppendLine($s) }
+    $row = { param($k, $v) & $add ('<tr><td class="k">' + $k + '</td><td>' + (Enc-Html ([string]$v)) + '</td></tr>') }
+    $fecha = Get-Date -Format 'dd/MM/yyyy HH:mm'
+    & $add ('<!doctype html><html lang="es"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Hoja de servicio ' + (Enc-Html $env:COMPUTERNAME) + '</title><style>' + $css + '</style></head><body><div class="wrap">')
+    & $add '<h1>Hoja de servicio t&eacute;cnico</h1>'
+    & $add ('<p class="sub">' + $fecha + ' &middot; Equipo ' + (Enc-Html $env:COMPUTERNAME) + '</p>')
+    & $add '<h2>Cliente y equipo</h2><table>'
+    & $row 'Cliente' $cliente
+    & $row 'T&eacute;cnico' $tecnico
+    & $row 'Equipo' (([string]$cs.Manufacturer + ' ' + [string]$cs.Model).Trim())
+    & $row 'N&uacute;mero de serie' ([string]$bios.SerialNumber).Trim()
+    & $row 'Sistema' ([string]$os.Caption + ' (build ' + $os.BuildNumber + ')')
+    & $row 'Procesador' $cpu
+    & $row 'Memoria RAM' ([string]$ramGB + ' GB')
+    & $add '</table>'
+    & $add ('<h2>Problema reportado</h2><div class="box">' + (Enc-Html $problema) + '</div>')
+
+    & $add '<h2>Trabajos realizados</h2>'
+    if ($tasks.Count -eq 0) { & $add '<p>No se registraron tareas en esta sesi&oacute;n de MG Toolkit.</p>' }
+    else {
+        & $add '<table><tr><th style="width:70px">Hora</th><th>Tarea</th><th style="width:120px">Resultado</th><th style="width:110px">Liberado</th></tr>'
+        foreach ($t in $tasks) {
+            $res = 'OK'; $txt = 'Correcto'
+            if ($t.Cancelada) { $res = 'CANCELADA'; $txt = 'Cancelada' }
+            elseif ($t.Errores -gt 0) { $res = 'ERROR'; $txt = [string]$t.Errores + ' error(es)' }
+            elseif ($t.Avisos -gt 0) { $res = 'AVISO'; $txt = [string]$t.Avisos + ' aviso(s)' }
+            $lib = ''; if ($t.Liberado -gt 0) { $lib = Format-Size $t.Liberado }
+            & $add ('<tr><td>' + $t.Hora.ToString('HH:mm') + '</td><td>' + (Enc-Html $t.Tarea) + '</td><td><span class="b ' + $res + '">' + $txt + '</span></td><td>' + $lib + '</td></tr>')
+        }
+        & $add '</table>'
+    }
+
+    & $add '<h2>Antes y despu&eacute;s</h2><table><tr><th></th><th>Antes</th><th>Despu&eacute;s</th></tr>'
+    if ($before) {
+        & $add ('<tr><td class="k">Espacio libre en ' + $env:SystemDrive + '</td><td>' + (Format-Size $before.Libre) + '</td><td>' + (Format-Size $after.Libre) + '</td></tr>')
+        & $add ('<tr><td class="k">RAM libre</td><td>' + $before.RamLibre + ' de ' + $before.RamTotal + ' GB</td><td>' + $after.RamLibre + ' de ' + $after.RamTotal + ' GB</td></tr>')
+        if ($before.Inicio -ge 0) { & $add ('<tr><td class="k">Programas que arrancan con Windows</td><td>' + $before.Inicio + '</td><td>' + $after.Inicio + '</td></tr>') }
+    }
+    if ($null -ne $global:LastScore) { & $add ('<tr><td class="k">Estado de Windows (0 a 100)</td><td></td><td>' + $global:LastScore + ' / 100</td></tr>') }
+    & $add '</table>'
+
+    if (-not $obs) {
+        $rec = @($global:Checks | Where-Object { $_.Estado -ne 'OK' -and $_.Recomendacion } | Sort-Object -Property @{ Expression = { Get-SevRank $_.Estado } } | Select-Object -First 6 | ForEach-Object { '- ' + $_.Elemento + ': ' + $_.Recomendacion })
+        if ($rec.Count -gt 0) { $obs = $rec -join "`n" } else { $obs = 'Sin observaciones.' }
+    }
+    & $add ('<h2>Observaciones y recomendaciones</h2><div class="box">' + (Enc-Html $obs) + '</div>')
+    & $add '<div class="firmas"><div>Firma del t&eacute;cnico</div><div>Firma de conformidad del cliente</div></div>'
+    & $add ('<p class="foot">Generado con ' + (Enc-Html ($global:AppName + ' v' + $global:AppVer)) + ' &middot; Sesi&oacute;n iniciada el ' + $global:SessionStart.ToString('dd/MM/yyyy HH:mm') + '</p>')
+    & $add '</div></body></html>'
+
+    $file = Join-Path $global:LogDir ('Hoja de servicio_' + $env:COMPUTERNAME + '_' + (Get-Date -Format 'yyyy-MM-dd_HH-mm') + '.html')
+    [IO.File]::WriteAllText($file, $h.ToString(), (New-Object Text.UTF8Encoding($true)))
+    Write-Host ''
+    Write-Host ('  Hoja de servicio guardada en: ' + $file) -ForegroundColor Green
+    Write-Host '  Se abre en el navegador: imprimela o guardala como PDF con Ctrl+P.' -ForegroundColor DarkGray
+    Write-Log ('Hoja de servicio: ' + $file)
+    try { Start-Process $file } catch {}
+}
+
+
+# =====================================================================
+#   DEJAR AL 100% (opcion 100): diagnostica, arregla, reinicia y sigue solo
+# =====================================================================
+$global:Fix100MaxRounds = 5
+$global:Fix100Dir   = Join-Path $env:ProgramData 'MGToolkit'
+$global:Fix100State = Join-Path $global:Fix100Dir 'fix100.xml'
+$global:Fix100Task  = 'MG Toolkit - Continuar al 100'
+
+function Test-RebootPending {
+    return ((Test-Path 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Component Based Servicing\RebootPending') -or
+            (Test-Path 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\WindowsUpdate\Auto Update\RebootRequired') -or
+            [bool](Get-ItemProperty 'HKLM:\SYSTEM\CurrentControlSet\Control\Session Manager' -Name PendingFileRenameOperations -ErrorAction SilentlyContinue))
+}
+
+function Save-Fix100State([hashtable]$st) {
+    if ($global:DryRun) { return }
+    if (-not (Test-Path -LiteralPath $global:Fix100Dir)) { New-Item -ItemType Directory -Path $global:Fix100Dir -Force | Out-Null }
+    $st | Export-Clixml -Path $global:Fix100State -Force
+}
+function Read-Fix100State { try { return (Import-Clixml -Path $global:Fix100State -ErrorAction Stop) } catch { return $null } }
+function Remove-Fix100Task { $null = schtasks.exe /Delete /TN $global:Fix100Task /F 2>&1; $global:LASTEXITCODE = 0 }
+function Clear-Fix100 { Remove-Item -LiteralPath $global:Fix100State -Force -ErrorAction SilentlyContinue; Remove-Fix100Task }
+
+# Tarea "al iniciar sesion" del mismo usuario, con privilegios altos, que vuelve a abrir MG Toolkit
+function Register-Fix100Resume {
+    $user = Enc-Html ([Security.Principal.WindowsIdentity]::GetCurrent().Name)
+    $bat  = Enc-Html $env:OPT_SELF
+    $xml = @"
+<?xml version="1.0" encoding="UTF-16"?>
+<Task version="1.2" xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task">
+  <RegistrationInfo><Description>Continua "Dejar al 100%" de MG Toolkit despues de reiniciar. Se borra sola al terminar.</Description></RegistrationInfo>
+  <Triggers><LogonTrigger><Enabled>true</Enabled><UserId>$user</UserId><Delay>PT15S</Delay></LogonTrigger></Triggers>
+  <Principals><Principal id="Author"><UserId>$user</UserId><LogonType>InteractiveToken</LogonType><RunLevel>HighestAvailable</RunLevel></Principal></Principals>
+  <Settings>
+    <MultipleInstancesPolicy>IgnoreNew</MultipleInstancesPolicy>
+    <DisallowStartIfOnBatteries>false</DisallowStartIfOnBatteries>
+    <StopIfGoingOnBatteries>false</StopIfGoingOnBatteries>
+    <ExecutionTimeLimit>PT0S</ExecutionTimeLimit>
+    <Enabled>true</Enabled>
+  </Settings>
+  <Actions Context="Author"><Exec><Command>cmd.exe</Command><Arguments>/c ""$bat" --continuar-100"</Arguments></Exec></Actions>
+</Task>
+"@
+    $file = Join-Path $env:TEMP 'mg_fix100_task.xml'
+    [IO.File]::WriteAllText($file, $xml, [Text.Encoding]::Unicode)
+    $out = schtasks.exe /Create /TN $global:Fix100Task /XML $file /F 2>&1
+    $ok = ($LASTEXITCODE -eq 0)
+    Remove-Item -LiteralPath $file -Force -ErrorAction SilentlyContinue
+    if (-not $ok) { Write-Log ('[ERROR] No se pudo crear la tarea de continuacion: ' + ($out | Out-String)) }
+    $global:LASTEXITCODE = 0
+    return $ok
+}
+
+# Cuenta regresiva que se puede cancelar con la tecla C
+function Wait-CancelKey([int]$sec, [string]$what) {
+    for ($i = $sec; $i -gt 0; $i--) {
+        Write-Host ("`r  " + $what + ' en ' + $i + ' s...   (C = cancelar)      ') -NoNewline -ForegroundColor Yellow
+        $end = (Get-Date).AddSeconds(1)
+        while ((Get-Date) -lt $end) {
+            try { if ([Console]::KeyAvailable) { $k = [Console]::ReadKey($true); if ([string]$k.Key -eq 'C') { Write-Host ''; return $true } } } catch {}
+            Start-Sleep -Milliseconds 100
+        }
+    }
+    Write-Host ''
+    return $false
+}
+
+function Update-DefenderSignatures {
+    if (Test-Cmd 'Update-MpSignature') { Step 'Actualizar las firmas de Microsoft Defender' { Update-MpSignature -ErrorAction Stop } }
+    elseif (Get-MpCmdRun) { Invoke-Live 'Actualizar las firmas del antivirus' (Get-MpCmdRun) '-SignatureUpdate' }
+}
+
+function Enable-DefenderNow {
+    Step 'Iniciar el servicio de Microsoft Defender' { Start-Service -Name WinDefend -ErrorAction SilentlyContinue }
+    if (Test-Cmd 'Set-MpPreference') { Step 'Activar la proteccion en tiempo real' { Set-MpPreference -DisableRealtimeMonitoring $false -ErrorAction Stop } }
+    else { Show-NotSupported 'Activar el antivirus automaticamente' }
+}
+
+# Instala TODOS los drivers que ofrece Windows Update (los mismos que Windows instalaria solo)
+function Install-WUDriversAuto {
+    Write-Host '  Buscando drivers en Windows Update (puede tardar)...'
+    try {
+        $session = New-Object -ComObject Microsoft.Update.Session
+        $r = $session.CreateUpdateSearcher().Search("IsInstalled=0 and IsHidden=0 and Type='Driver'")
+    } catch { $global:Warnings++; Write-Host ('  No se pudo buscar drivers: ' + $_.Exception.Message) -ForegroundColor Yellow; return }
+    $ups = @(); foreach ($u in $r.Updates) { $ups += $u }
+    if ($ups.Count -eq 0) { Write-Host '  No hay drivers nuevos en Windows Update.' -ForegroundColor Green; return }
+    foreach ($u in $ups) { Write-Host ('   - ' + $u.Title) }
+    if ($global:DryRun) { Write-Host ('  [SIM] Se instalarian ' + $ups.Count + ' driver(s)') -ForegroundColor DarkYellow; return }
+    $coll = New-Object -ComObject Microsoft.Update.UpdateColl
+    foreach ($u in $ups) { try { if (-not $u.EulaAccepted) { $u.AcceptEula() } } catch {}; [void]$coll.Add($u) }
+    try {
+        $d = $session.CreateUpdateDownloader(); $d.Updates = $coll; [void]$d.Download()
+        $in = $session.CreateUpdateInstaller(); $in.Updates = $coll; $res = $in.Install()
+        for ($k = 0; $k -lt $coll.Count; $k++) {
+            $rc = $res.GetUpdateResult($k).ResultCode
+            if ($rc -eq 2 -or $rc -eq 3) { Write-Host ('  OK: ' + $coll.Item($k).Title) -ForegroundColor Green; Add-Result 'OK' ('Driver: ' + $coll.Item($k).Title) '' }
+            else { $global:Warnings++; Write-Host ('  NO se pudo: ' + $coll.Item($k).Title) -ForegroundColor Yellow; Add-Result 'AVISO' 'Driver' $coll.Item($k).Title }
+        }
+        if ($res.RebootRequired) { $global:Results['WU_Reinicio'] = $true }
+    } catch { $global:Errors++; Write-Host ('  ERROR instalando drivers: ' + $_.Exception.Message) -ForegroundColor Red; Write-Log ('[ERROR] Drivers WU: ' + $_.Exception.Message) }
+}
+
+function Invoke-HardwareRescan { if ($global:WinBuild -ge 19041) { Step 'Buscar cambios de hardware' { pnputil.exe /scan-devices } } }
+
+# Instala sin preguntar los programas esenciales que faltan (los que tienen id de winget)
+function Install-MissingAuto {
+    $inst = @($global:Missing | Where-Object { $_.Id })
+    if ($inst.Count -eq 0) { return }
+    if (-not (Test-Cmd 'winget')) { Write-Host '  winget no esta disponible: no se pueden instalar los programas que faltan.' -ForegroundColor Yellow; return }
+    foreach ($m in $inst) {
+        if (Test-Cancel) { break }
+        Invoke-Live ('Instalar ' + $m.Nombre) 'winget' ('install --id ' + $m.Id + ' -e --silent --accept-package-agreements --accept-source-agreements')
+    }
+}
+
+# Ronda 1: mantenimiento base antes de los arreglos dirigidos
+function Get-Fix100BaseSteps {
+    return @(
+        @{ F = 'Respaldo';        N = 'Crear punto de restauracion';                          A = { X-Restore } },
+        @{ F = 'Limpieza';        N = 'Temporales, cache de Windows Update, volcados y DNS';  A = { M1-UserTemp; M1-WinTemp; M1-WUCache; M1-Dumps; M1-DNS } },
+        @{ F = 'Limpieza';        N = 'Cache de la Tienda y de iconos';                       A = { M1-Store; M1-Thumbs } },
+        @{ F = 'Seguridad';       N = 'Actualizar Defender y analisis rapido de virus';       A = { Update-DefenderSignatures; T-DefenderQuick } },
+        @{ F = 'Reparacion';      N = 'DISM: reparar imagen de Windows (10-30 min)';          A = { M3-DISM; M3-Components } },
+        @{ F = 'Reparacion';      N = 'SFC: reparar archivos del sistema';                    A = { M3-SFC } },
+        @{ F = 'Reparacion';      N = 'CHKDSK: revisar el disco';                             A = { M3-Chkdsk } },
+        @{ F = 'Actualizaciones'; N = 'Instalar actualizaciones de Windows';                  A = { X-WindowsUpdate } },
+        @{ F = 'Actualizaciones'; N = 'Instalar drivers de Windows Update';                   A = { Install-WUDriversAuto } },
+        @{ F = 'Actualizaciones'; N = 'Actualizar programas (winget)';                        A = { X-Winget } }
+    )
+}
+
+# Convierte cada pendiente arreglable en un arreglo concreto. R = necesita reiniciar despues.
+function Get-Fix100Actions([array]$todo) {
+    $acts = New-Object System.Collections.ArrayList
+    $seen = @{}
+    $add = { param($key, $f, $n, $a, $r) if (-not $seen.ContainsKey($key)) { $seen[$key] = $true; [void]$acts.Add(@{ F = $f; N = $n; A = $a; R = [bool]$r }) } }
+    foreach ($c in $todo) {
+        $e = [string]$c.Elemento
+        if ($e -eq 'Servicio Windows Update') { & $add 'wusvc' 'Windows' 'Volver a habilitar Windows Update' { Step 'Habilitar el servicio Windows Update' { Set-Service -Name wuauserv -StartupType Manual -ErrorAction Stop; Start-Service -Name wuauserv -ErrorAction SilentlyContinue } } $false }
+        elseif ($e -eq 'Actualizaciones') { & $add 'wu' 'Actualizaciones' 'Instalar las actualizaciones de Windows pendientes' { $global:Results.Remove('WU_Restantes'); X-WindowsUpdate } $false }
+        elseif ($e -eq 'Reinicio pendiente' -or $e -eq 'Sin reiniciar' -or $e -eq 'Sistema de archivos (CHKDSK)') { & $add 'reboot' 'Windows' 'Reiniciar para terminar de aplicar los cambios' { Write-Host '  El equipo se reiniciara al terminar esta ronda.' -ForegroundColor Yellow } $true }
+        elseif ($e -eq 'Puntos de restauracion') { & $add 'rp' 'Respaldo' 'Activar la proteccion del sistema y crear un punto' { X-Restore } $false }
+        elseif ($e -eq 'Antivirus' -or $e -eq 'Proteccion en tiempo real') { & $add 'av' 'Seguridad' 'Activar Microsoft Defender' { Enable-DefenderNow } $false }
+        elseif ($e -eq 'Firmas de Defender') { & $add 'sig' 'Seguridad' 'Actualizar las firmas de Defender' { Update-DefenderSignatures } $false }
+        elseif ($e -eq 'Firewall') { & $add 'fw' 'Seguridad' 'Activar el firewall en todos los perfiles' { Step 'Activar el firewall de Windows' { netsh.exe advfirewall set allprofiles state on } } $false }
+        elseif ($e -eq 'Modo seguro') { & $add 'safe' 'Windows' 'Volver al inicio normal (quitar el modo seguro)' { Step 'Quitar el modo seguro' { bcdedit.exe /deletevalue '{current}' safeboot } } $true }
+        elseif ($e -eq 'Control de cuentas (UAC)') { & $add 'uac' 'Seguridad' 'Activar el control de cuentas (UAC)' { Step 'Activar UAC' { Set-Reg 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System' 'EnableLUA' 1 } } $true }
+        elseif ($e -eq 'Cuenta de invitado') { & $add 'guest' 'Seguridad' 'Desactivar la cuenta de invitado' { Step 'Desactivar la cuenta de invitado' { foreach ($w in @(Get-WmiObject Win32_UserAccount -Filter 'LocalAccount=True' | Where-Object { ([string]$_.SID).EndsWith('-501') })) { $w.Disabled = $true; [void]$w.Put() } } } $false }
+        elseif ($e -like 'Espacio en*') { & $add 'space' 'Limpieza' 'Liberar espacio: papelera, cache de Windows Update y componentes viejos' { M1-Recycle; M1-WUCache; M3-Components } $false }
+        elseif ($e -eq 'Drivers faltantes' -or $e -eq 'Dispositivos con error') { & $add 'drv' 'Drivers' 'Instalar drivers de Windows Update y volver a detectar el hardware' { Install-WUDriversAuto; Invoke-HardwareRescan } $true }
+        elseif ($e -eq 'Imagen de Windows (DISM)' -or $e -eq 'Archivos del sistema (SFC)') { & $add 'dismsfc' 'Reparacion' 'Repetir DISM y SFC' { M3-DISM; M3-SFC } $true }
+        elseif ($e -eq 'Plan de energia') { & $add 'power' 'Rendimiento' 'Quitar el modo de ahorro de energia' { M4-Power } $false }
+        elseif ($e -eq 'Internet') { & $add 'dns' 'Red' 'Reparar el DNS (cache y Winsock)' { M1-DNS; Step 'Restablecer Winsock' { netsh.exe winsock reset } } $true }
+        elseif ($c.Categoria -eq 'Programas esenciales') { & $add 'apps' 'Programas' 'Instalar los programas esenciales que faltan' { Install-MissingAuto } $false }
+    }
+    return @($acts)
+}
+
+function Write-Fix100Header([hashtable]$st) {
+    Write-Host ''
+    Write-Box @(
+        ('DEJAR AL 100%   -   RONDA ' + $st['Ronda'] + ' de ' + $global:Fix100MaxRounds),
+        'Diagnostica, arregla lo que se puede, reinicia si hace falta y repite.',
+        ('Reinicios hechos: ' + $st['Reinicios'] + '   |   Empezo: ' + ([datetime]$st['Inicio']).ToString('dd/MM/yyyy HH:mm'))) 'Green'
+}
+
+function Restart-ForFix100([hashtable]$st) {
+    $st['Reinicios'] = [int]$st['Reinicios'] + 1
+    Save-Fix100State $st
+    $auto = Register-Fix100Resume
+    Write-Host ''
+    $lines = @('EL EQUIPO SE VA A REINICIAR EN 60 SEGUNDOS', 'Guarda tu trabajo y deja el cargador conectado.', '')
+    if ($auto) { $lines += @('Despues de reiniciar, INICIA SESION con este mismo usuario:', ('MG Toolkit se abrira solo y seguira con la ronda ' + ([int]$st['Ronda'] + 1) + '.')) }
+    else { $lines += @('No se pudo programar la continuacion automatica.', 'Despues de reiniciar abre MG Toolkit y elige la opcion 100: sigue donde se quedo.') }
+    Write-Box $lines 'Yellow'
+    Write-Log ('Dejar al 100%: reinicio ' + $st['Reinicios'] + ' despues de la ronda ' + $st['Ronda'])
+    shutdown.exe /r /t 60 /c "MG Toolkit: reinicio para seguir con Dejar al 100%. Inicia sesion y continuara solo." | Out-Null
+    $a = (Read-Host '   ENTER = reiniciar ya   |   C + ENTER = cancelar el reinicio').Trim()
+    if ($a -match '^[cC]') {
+        shutdown.exe /a | Out-Null
+        Remove-Fix100Task
+        Write-Host '  Reinicio cancelado. Cuando quieras seguir, elige la opcion 100: continua donde se quedo.' -ForegroundColor Yellow
+        return
+    }
+    shutdown.exe /a | Out-Null
+    shutdown.exe /r /t 0 | Out-Null
+    exit 0
+}
+
+function Invoke-FixTo100([switch]$Resume) {
+    $st = Read-Fix100State
+    if ($Resume) {
+        Remove-Fix100Task   # se vuelve a crear solo si hace falta otro reinicio
+        if (-not $st) { Write-Host '  No hay ninguna reparacion "Dejar al 100%" en curso.' -ForegroundColor Yellow; return }
+        Write-Box @('MG Toolkit continua con "Dejar al 100%"', ('Ronda ' + ([int]$st['Ronda'] + 1) + ' de ' + $global:Fix100MaxRounds + '  -  reinicios hechos: ' + $st['Reinicios'])) 'Green'
+        if (Wait-CancelKey 15 'Continuando') {
+            Write-Host '  Cancelado. Puedes seguir despues con la opcion 100 (continua donde se quedo).' -ForegroundColor Yellow
+            return
+        }
+    } else {
+        if ($st -and ((Get-Date) - [datetime]$st['Inicio']).TotalDays -lt 3) {
+            Write-Host ('  Hay un "Dejar al 100%" sin terminar (ronda ' + $st['Ronda'] + ', empezado el ' + ([datetime]$st['Inicio']).ToString('dd/MM HH:mm') + ').') -ForegroundColor Yellow
+            if (-not (Confirm-Action 'Continuarlo donde se quedo? (N = empezar de cero)' $true)) { $st = $null }
+        } else { $st = $null }
+        if (-not $st) {
+            Write-Box @(
+                'DEJAR AL 100%: deja Windows sin pendientes, solo',
+                '',
+                '1. Revisa todo el equipo y anota la puntuacion de inicio.',
+                '2. Punto de restauracion, limpieza, antivirus, DISM + SFC, CHKDSK,',
+                '   actualizaciones y drivers de Windows Update.',
+                '3. Vuelve a revisar y arregla cada pendiente que quede.',
+                ('4. Si hace falta REINICIA SOLO y sigue al iniciar sesion (max. ' + $global:Fix100MaxRounds + ' rondas).'),
+                '',
+                'Tarda de 30 minutos a 2 horas. Guarda tu trabajo y conecta el cargador.',
+                'Hardware e historial quedan como notas: no se arreglan con software.',
+                'Ctrl+C cancela en cualquier momento.') 'Cyan'
+            if (-not (Confirm-Action 'Empezar "Dejar al 100%"?' $true $true)) { return }
+            $st = @{ Ronda = 0; Inicio = (Get-Date); LibreAntes = (Get-FreeBytes); RamAntes = (Get-RamStatus).Libre; ScoreAntes = $null; PendAntes = $null
+                     Intentos = @{}; Historial = @(); Reinicios = 0 }
+        }
+    }
+
+    $global:Results = @{}
+    $global:StepLog.Clear()
+    $global:Results['Inicio']     = [datetime]$st['Inicio']
+    $global:Results['LibreAntes'] = $st['LibreAntes']
+    $global:Results['RamAntes']   = $st['RamAntes']
+    $global:Auto = $true
+    $fresh = $false
+    try {
+        while ($true) {
+            if (Test-Cancel) { break }
+            $st['Ronda'] = [int]$st['Ronda'] + 1
+            if ($st['Ronda'] -gt $global:Fix100MaxRounds) { Write-Host '  Se llego al maximo de rondas.' -ForegroundColor Yellow; break }
+            Write-Fix100Header $st
+
+            if ($st['Ronda'] -eq 1) {
+                Write-Host ''; Write-Host '  Revisando el equipo para la puntuacion de inicio...' -ForegroundColor Cyan
+                Get-Diagnostics
+                $st['ScoreAntes'] = Get-Score; $st['PendAntes'] = @(Get-FixablePending).Count
+                Write-ScoreBar $st['ScoreAntes'] 'PUNTUACION DE INICIO'
+                Invoke-Steps (Get-Fix100BaseSteps)
+                if (Test-Cancel) { break }
+            }
+
+            Write-Host ''; Write-Host '  Diagnosticando lo que queda...' -ForegroundColor Cyan
+            foreach ($k in @('WU_Restantes', 'WU_Error')) { $global:Results.Remove($k) }
+            Get-Diagnostics
+            $fresh = $true
+            $score = Get-Score; $global:LastScore = $score
+            $pend = @(Get-FixablePending)
+            Show-DiagnosticSummary $score
+            $st['Historial'] = @($st['Historial']) + ('Ronda ' + $st['Ronda'] + ': ' + $score + '/100, ' + $pend.Count + ' pendiente(s)')
+            $rebootNow = (Test-RebootPending) -or [bool]$global:Results['WU_Reinicio']
+            if ($pend.Count -eq 0 -and -not $rebootNow) { break }
+
+            $todo = @($pend | Where-Object { [int]$st['Intentos'][$_.Elemento] -lt 2 })
+            if ($todo.Count -eq 0) { Write-Host '  Lo que queda ya se intento arreglar 2 veces: necesita al tecnico (ver abajo).' -ForegroundColor Yellow; break }
+            $acts = @(Get-Fix100Actions $todo)
+            foreach ($c in $todo) { $st['Intentos'][$c.Elemento] = [int]$st['Intentos'][$c.Elemento] + 1 }
+            if ($acts.Count -eq 0 -and -not $rebootNow) { Write-Host '  No hay un arreglo automatico para lo que queda.' -ForegroundColor Yellow; break }
+
+            Write-Host ''; Write-Host ('  ARREGLOS DE ESTA RONDA: ' + $acts.Count) -ForegroundColor Green
+            Invoke-Steps $acts
+            $fresh = $false
+            if (Test-Cancel) { break }
+            $needReboot = $rebootNow -or (@($acts | Where-Object { $_.R }).Count -gt 0) -or (Test-RebootPending) -or [bool]$global:Results['WU_Reinicio']
+            if ($global:DryRun) { Write-Host '  [SIM] Aqui se reiniciaria (si hace falta) y seguiria con otra ronda.' -ForegroundColor DarkYellow; break }
+            Save-Fix100State $st
+            if ($needReboot) { $global:Auto = $false; Restart-ForFix100 $st; return }
+        }
+    } finally { $global:Auto = $false }
+
+    if (-not $fresh -and -not (Test-Cancel)) { Write-Host ''; Write-Host '  Revision final...' -ForegroundColor Cyan; Get-Diagnostics; $global:LastScore = Get-Score }
+    if (Test-Cancel) { Save-Fix100State $st; Remove-Fix100Task; Write-Host '  Cancelado. La opcion 100 continua donde se quedo.' -ForegroundColor Yellow; return }
+    Clear-Fix100
+
+    $global:Results['LibreDespues'] = Get-FreeBytes
+    $global:Results['RamDespues']   = (Get-RamStatus).Libre
+    $global:Results['ScoreAntes']   = $st['ScoreAntes']
+    $global:Results['PendAntes']    = $st['PendAntes']
+    $path = Write-HtmlReport $global:LastScore (Get-ScoreLabel $global:LastScore)
+    Write-Log ('Dejar al 100% terminado: ' + $global:LastScore + '/100. Informe: ' + $path)
+    Show-FinalSummary 'Dejar al 100% terminado'
+    Write-Host ''
+    foreach ($h in @($st['Historial'])) { Write-Host ('   ' + $h) -ForegroundColor DarkGray }
+    Write-Host ''
+    $left = @(Get-FixablePending)
+    if ($left.Count -eq 0) {
+        Write-Box @('EQUIPO AL 100%', 'Todo lo que se puede arreglar con software esta en orden.', ('Notas que no cuentan (hardware / historial): ' + @(Get-Notes).Count)) 'Green'
+    } elseif ($global:DryRun) {
+        $l = @(('SIMULACION: en la ejecucion real se arreglarian estos ' + $left.Count + ' pendiente(s):'))
+        foreach ($c in $left) { $l += (' - ' + $c.Elemento) }
+        Write-Box $l 'Yellow' 120
+    } else {
+        $l = @(('QUEDARON ' + $left.Count + ' PENDIENTE(S) QUE NECESITAN AL TECNICO:'))
+        foreach ($c in $left) { $l += (' - ' + $c.Elemento + ': ' + $c.Recomendacion) }
+        Write-Box $l 'Yellow' 120
+    }
+    Write-Host ('  Informe completo: ' + $path) -ForegroundColor Green
+    try { Start-Process $path } catch {}
+}
+
 function Invoke-Task([string]$name, [scriptblock]$body, [switch]$Simple) {
     $global:Freed = [int64]0; $global:Errors = 0; $global:Warnings = 0; $global:YesAll = $false
+    Reset-Cancel
     Clear-Host
     Write-Host ''
     Write-Host ('  ===== ' + $name.ToUpper() + ' =====') -ForegroundColor Green
     if ($global:DryRun) { Write-Host '  (MODO SIMULACION: no se cambia nada)' -ForegroundColor Black -BackgroundColor Yellow }
+    if ($global:CtrlCOk) { Write-Host '  (Ctrl+C = cancelar esta tarea y volver al menu)' -ForegroundColor DarkGray }
     Write-Log ('##### INICIO: ' + $name + ' #####')
+    $free0 = Get-FreeBytes
+    $t0 = Get-Date
+    & $body
+    $dur = (Get-Date) - $t0
+    $cancel = Test-Cancel
+    if ($name -ne 'Hoja de servicio') {
+        $tn = $name; $lib = $global:Freed
+        if ($global:DryRun) { $tn += ' (simulacion)'; $lib = 0 }
+        [void]$global:Session.Add((New-Object PSObject -Property @{ Hora = $t0; Tarea = $tn; Liberado = $lib; Errores = $global:Errors; Avisos = $global:Warnings; Cancelada = $cancel }))
+    }
+    if ($cancel) {
+        Write-Host ''
+        Write-Host '  TAREA CANCELADA con Ctrl+C: los pasos que faltaban no se hicieron.' -ForegroundColor Yellow
+        Write-Log ('##### CANCELADA: ' + $name + ' #####')
+        Reset-Cancel
+        Wait-Enter
+        return
+    }
     if ($Simple) {
-        & $body
         Write-Log ('##### FIN: ' + $name + ' #####')
         Wait-Enter
         return
     }
-    $drive = $env:SystemDrive.TrimEnd(':')
-    $free0 = Get-FreeBytes
-    $t0 = Get-Date
-    & $body
     $free1 = Get-FreeBytes
-    $dur = (Get-Date) - $t0
     Write-Host ''
     Write-Host '  ------------------------- RESUMEN -------------------------' -ForegroundColor Cyan
     if ($global:DryRun) {
@@ -3709,6 +5451,8 @@ function Show-ModuleMenu([string]$title, [array]$items) {
         }
         if ($idx.Count -eq 0) { continue }
         Invoke-Task $title { foreach ($k in $idx) { & $items[$k].A } }
+        $global:GoMain = $true   # al terminar, directo al menu principal
+        return
     }
 }
 
@@ -3778,6 +5522,7 @@ function Show-Advanced {
             '4' { Show-ModuleMenu 'RENDIMIENTO Y ARRANQUE' $menuM4 }
             '0' { return }
         }
+        if ($global:GoMain) { return }
     }
 }
 
@@ -3794,14 +5539,31 @@ try {
     $raw = $Host.UI.RawUI
     $max = $raw.MaxPhysicalWindowSize
     $buf = $raw.BufferSize
-    if ($buf.Width -lt 100) { $buf.Width = 100 }
+    if ($buf.Width -lt 150) { $buf.Width = [math]::Max($buf.Width, [math]::Min(150, $max.Width)) }
     if ($buf.Height -lt 3000) { $buf.Height = 3000 }
     $raw.BufferSize = $buf
     $win = $raw.WindowSize
-    $win.Width  = [math]::Min(100, $max.Width)
-    $win.Height = [math]::Min(58, $max.Height)
+    $win.Width  = [math]::Min(150, $max.Width)
+    $win.Height = [math]::Min(50, $max.Height)
     $raw.WindowSize = $win
 } catch {}
+
+# Reparte las secciones del menu en columnas de altura parecida
+function Split-MenuColumns($sections, [int]$k) {
+    $total = 0; foreach ($s in $sections) { $total += $s.Count + 1 }
+    $target = [math]::Ceiling($total / $k)
+    $cols = New-Object System.Collections.ArrayList
+    $cur = New-Object System.Collections.ArrayList
+    foreach ($s in $sections) {
+        if ($cur.Count -gt 0 -and ($cur.Count + 1 + $s.Count) -gt $target -and $cols.Count -lt ($k - 1)) {
+            [void]$cols.Add($cur); $cur = New-Object System.Collections.ArrayList
+        }
+        if ($cur.Count -gt 0) { [void]$cur.Add($null) }
+        foreach ($c in $s) { [void]$cur.Add($c) }
+    }
+    [void]$cols.Add($cur)
+    return ,$cols
+}
 
 function New-MI([string]$n, [string]$t) { (New-Object PSObject -Property @{ K = 'I'; N = $n; T = $t }) }
 function New-MH([string]$t) { (New-Object PSObject -Property @{ K = 'H'; T = $t }) }
@@ -3834,16 +5596,26 @@ function Open-Manual {
 # =====================================================================
 #   MENU PRINCIPAL
 # =====================================================================
+try { $global:Before = Get-Snapshot } catch {}
+
+# Despues de un reinicio de "Dejar al 100%": seguir solo antes de mostrar el menu
+if ($global:Fix100Resume) {
+    try { Invoke-Task 'Dejar al 100%' { Invoke-FixTo100 -Resume } }
+    catch { Write-Host ('   Error al continuar: ' + $_.Exception.Message) -ForegroundColor Red; Write-Log ('[ERROR] Continuar al 100: ' + $_.Exception.Message); Wait-Enter }
+}
+
 while ($true) {
+    $global:GoMain = $false
+    Reset-Cancel
     Show-Header
     $sim = 'APAGADO'; if ($global:DryRun) { $sim = 'ENCENDIDO' }
-    $L = @(
-        (New-MH 'HACER TODO (con informe al final)'),
+    $S = New-Object System.Collections.ArrayList
+    [void]$S.Add(@((New-MH 'HACER TODO (con informe al final)'),
+        (New-MI '100' 'DEJAR AL 100% (arregla, reinicia y sigue)'),
         (New-MI '1' 'Todo PREGUNTANDO (S/N, T = si a todo)'),
         (New-MI '2' 'Todo AUTOMATICO, sin preguntar'),
-        (New-MI '3' 'Solo revisar y ver el informe'),
-        $null,
-        (New-MH 'LIMPIEZA'),
+        (New-MI '3' 'Solo revisar y ver el informe')))
+    [void]$S.Add(@((New-MH 'LIMPIEZA'),
         (New-MI '4' 'Borrar temporales y basura'),
         (New-MI '5' 'Borrar cache de navegadores'),
         (New-MI '6' 'Vaciar la papelera'),
@@ -3852,8 +5624,8 @@ while ($true) {
         (New-MI '9' 'Quitar apps basura de fabrica'),
         (New-MI '57' 'Ver que ocupa el disco (carpetas)'),
         (New-MI '58' 'Buscar archivos duplicados'),
-        $null,
-        (New-MH 'VELOCIDAD'),
+        (New-MI '80' 'Borrar cache de Teams y Outlook')))
+    [void]$S.Add(@((New-MH 'VELOCIDAD'),
         (New-MI '10' 'Poner en maximo rendimiento'),
         (New-MI '11' 'Liberar memoria RAM'),
         (New-MI '12' 'Programas que arrancan con Windows'),
@@ -3862,32 +5634,47 @@ while ($true) {
         (New-MI '15' 'Desactivar telemetria y anuncios'),
         (New-MI '16' 'Medir velocidad del disco'),
         (New-MI '17' 'Deshacer cambios de velocidad'),
-        (New-MI '62' 'Inicio rapido de Windows (on / off)'),
-        $null,
-        (New-MH 'ACTUALIZAR E INSTALAR'),
+        (New-MI '62' 'Inicio rapido de Windows (on / off)')))
+    [void]$S.Add(@((New-MH 'ACTUALIZAR E INSTALAR'),
         (New-MI '18' 'Instalar actualizaciones de Windows'),
         (New-MI '19' 'Actualizar todos los programas'),
         (New-MI '20' 'Instalar programas basicos'),
         (New-MI '49' 'Actualizar drivers (Windows Update)'),
         (New-MI '54' 'Compatibilidad con Windows 11'),
-        $null,
-        (New-MH 'RED E INTERNET'),
+        (New-MI '79' 'Desinstalar programas')))
+    [void]$S.Add(@((New-MH 'RED E INTERNET'),
         (New-MI '43' 'Probar internet (velocidad y fallas)'),
         (New-MI '44' 'Cambiar DNS (paginas mas rapidas)'),
         (New-MI '45' 'Programas conectados a internet'),
         (New-MI '46' 'Revisar archivo hosts (virus)'),
         (New-MI '47' 'Quitar proxy (publicidad)'),
-        (New-MI '48' 'Sincronizar la hora')
-    )
-    $R = @(
-        (New-MH 'SEGURIDAD Y RESPALDO'),
+        (New-MI '48' 'Sincronizar la hora'),
+        (New-MI '69' 'Escanear la red (equipos conectados)'),
+        (New-MI '70' 'Ver IP, MAC e IP publica'),
+        (New-MI '71' 'Pasar redes WiFi a otro equipo'),
+        (New-MI '72' 'Unidades de red y carpetas compartidas')))
+    [void]$S.Add(@((New-MH 'SEGURIDAD Y RESPALDO'),
         (New-MI '21' 'Buscar virus (Defender)'),
         (New-MI '22' 'Crear punto de restauracion'),
         (New-MI '23' 'Respaldar archivos del usuario'),
         (New-MI '24' 'Respaldar / restaurar drivers'),
         (New-MI '64' 'Cuentas de usuario del equipo'),
-        $null,
-        (New-MH 'REPARACION'),
+        (New-MI '65' 'BitLocker y clave de recuperacion'),
+        (New-MI '66' 'Escritorio remoto (on / off)'),
+        (New-MI '67' 'Contrasenas guardadas de Windows'),
+        (New-MI '68' 'Historial de memorias USB')))
+    [void]$S.Add(@((New-MH 'INFORMACION'),
+        (New-MI '34' 'Informacion del equipo'),
+        (New-MI '35' 'Reporte de bateria'),
+        (New-MI '36' 'Ver si Windows esta activado'),
+        (New-MI '37' 'Contrasenas y reporte de WiFi'),
+        (New-MI '50' 'Clave de producto de Windows'),
+        (New-MI '51' 'Lista de programas instalados'),
+        (New-MI '55' 'Historial de fallos y pantallas azules'),
+        (New-MI '63' 'Ver si Office esta activado'),
+        (New-MI '81' 'BIOS y soporte del fabricante'),
+        (New-MI '82' 'Encendidos y apagados inesperados')))
+    [void]$S.Add(@((New-MH 'REPARACION'),
         (New-MI '25' 'Reparar archivos de Windows'),
         (New-MI '26' 'Revisar errores del disco'),
         (New-MI '27' 'Optimizar el disco'),
@@ -3901,18 +5688,16 @@ while ($true) {
         (New-MI '59' 'Reparar la busqueda de Windows'),
         (New-MI '60' 'Reparar iconos y miniaturas'),
         (New-MI '61' 'Problemas de suspension y energia'),
-        $null,
-        (New-MH 'INFORMACION'),
-        (New-MI '34' 'Informacion del equipo'),
-        (New-MI '35' 'Reporte de bateria'),
-        (New-MI '36' 'Ver si Windows esta activado'),
-        (New-MI '37' 'Contrasenas y reporte de WiFi'),
-        (New-MI '50' 'Clave de producto de Windows'),
-        (New-MI '51' 'Lista de programas instalados'),
-        (New-MI '55' 'Historial de fallos y pantallas azules'),
-        (New-MI '63' 'Ver si Office esta activado'),
-        $null,
-        (New-MH 'OTROS'),
+        (New-MI '73' 'Reparar el arranque de Windows'),
+        (New-MI '74' 'Reparar la Tienda y sus apps'),
+        (New-MI '75' 'Reparar Office'),
+        (New-MI '76' 'Reparar el audio (sin sonido)'),
+        (New-MI '77' 'Quitar dispositivos fantasma'),
+        (New-MI '78' 'Reparar perfil temporal de usuario')))
+    [void]$S.Add(@((New-MH 'TECNICO'),
+        (New-MI '83' 'Migrar a otro equipo'),
+        (New-MI '84' 'Hoja de servicio para el cliente')))
+    [void]$S.Add(@((New-MH 'OTROS'),
         (New-MI '38' 'Mantenimiento automatico semanal'),
         (New-MI '39' ('Modo simulacion: ' + $sim)),
         (New-MI '40' 'Abrir carpeta de informes'),
@@ -3920,91 +5705,124 @@ while ($true) {
         (New-MI '42' 'Ver el manual'),
         (New-MI '52' 'Reiniciar en modo seguro / BIOS'),
         (New-MI '53' 'Herramientas de Windows (atajos)'),
-        (New-MI '0' 'Salir')
-    )
+        (New-MI '0' 'Salir')))
     Write-Host ''
-    $wide = $true
-    try { if ($Host.UI.RawUI.WindowSize.Width -lt 100) { $wide = $false } } catch {}
-    if ($wide) {
-        $rows = [math]::Max($L.Count, $R.Count)
-        for ($i = 0; $i -lt $rows; $i++) {
-            $lc = $null; if ($i -lt $L.Count) { $lc = $L[$i] }
-            $rc = $null; if ($i -lt $R.Count) { $rc = $R[$i] }
-            Write-Cell $lc 50; Write-Cell $rc 49; Write-Host ''
+    $mWidth = 100
+    try { $mWidth = $Host.UI.RawUI.WindowSize.Width } catch {}
+    $mK = 1; if ($mWidth -ge 150) { $mK = 3 } elseif ($mWidth -ge 100) { $mK = 2 }
+    $mCols = Split-MenuColumns $S $mK
+    $mCw = 60; if ($mK -eq 3) { $mCw = 50 } elseif ($mK -eq 2) { $mCw = 50 }
+    $mRows = 0; foreach ($mC in $mCols) { if ($mC.Count -gt $mRows) { $mRows = $mC.Count } }
+    for ($mI = 0; $mI -lt $mRows; $mI++) {
+        for ($mJ = 0; $mJ -lt $mCols.Count; $mJ++) {
+            $mCell = $null; if ($mI -lt $mCols[$mJ].Count) { $mCell = $mCols[$mJ][$mI] }
+            $mW = $mCw; if ($mJ -eq $mCols.Count - 1 -and $mK -gt 1) { $mW = $mCw - 1 }
+            Write-Cell $mCell $mW
         }
-    } else {
-        foreach ($c in ($L + @($null) + $R)) { Write-Cell $c 60; Write-Host '' }
+        Write-Host ''
     }
     Write-Host ''
+    if ($global:CtrlCOk) { Write-Host '   Ctrl+C durante una tarea la cancela y vuelve aqui (no cierra el programa).' -ForegroundColor DarkGray }
     $op = (Read-Host '   Escribe el numero y presiona ENTER').Trim()
-    switch ($op) {
-        '1'  { Invoke-Task 'Hacer todo preguntando' { Preset-Guided } }
-        '2'  { Invoke-Task 'Hacer todo automatico' { Preset-Auto } }
-        '3'  { Invoke-Task 'Revisar el equipo e informe' { Report-Only } -Simple }
-        '4'  { Invoke-Task 'Borrar archivos temporales y basura' { M1-UserTemp; M1-WinTemp; M1-WUCache; M1-Dumps; M1-Store; M1-Thumbs; M1-DNS; M3-Components } }
-        '5'  { Invoke-Task 'Borrar cache de navegadores' { M1-Browsers } }
-        '6'  { Invoke-Task 'Vaciar papelera' { M1-Recycle } }
-        '7'  { Invoke-Task 'Liberar espacio (hibernacion)' { M2-Hibernate } }
-        '8'  { Invoke-Task 'Buscar archivos grandes' { T-BigFiles } -Simple }
-        '9'  { Invoke-Task 'Quitar apps basura de fabrica' { T-Bloat } }
-        '10' { Invoke-Task 'Maximo rendimiento' { M4-Power; M4-Visual; M4-Game } }
-        '11' { Invoke-Task 'Liberar memoria RAM' { M2-KillBloat; M2-Clipboard; M2-WorkingSets; M2-Standby } }
-        '12' { Invoke-Task 'Programas que arrancan con Windows' { M4-Startup } -Simple }
-        '13' { Invoke-Task 'Programas que consumen mas' { M2-Leak; M2-Priority } -Simple }
-        '14' { Invoke-Task 'Servicios que no se usan' { M4-Services } -Simple }
-        '15' { Invoke-Task 'Desactivar telemetria y anuncios' { M4-Telemetry } }
-        '16' { Invoke-Task 'Medir velocidad del disco' { T-DiskSpeed } -Simple }
-        '17' { Invoke-Task 'Deshacer cambios de velocidad' { X-Revert } }
-        '18' { Invoke-Task 'Actualizaciones de Windows' { X-WindowsUpdate } }
-        '19' { Invoke-Task 'Actualizar programas' { X-Winget } }
-        '20' { Invoke-Task 'Instalar programas basicos' { T-BasicApps } }
-        '21' { Invoke-Task 'Buscar virus' { T-Defender } }
-        '22' { Invoke-Task 'Punto de restauracion' { X-Restore } }
-        '23' { Invoke-Task 'Respaldar archivos del usuario' { T-BackupFiles } }
-        '24' { Invoke-Task 'Respaldar / restaurar drivers' { T-Drivers } }
-        '25' { Invoke-Task 'Reparar archivos de Windows' { M3-DISM; M3-SFC } }
-        '26' { Invoke-Task 'Revisar errores del disco' { M3-Chkdsk } }
-        '27' { Invoke-Task 'Optimizar el disco' { M3-Defrag } }
-        '28' { Invoke-Task 'Reparar internet / red' { M3-Network } }
-        '29' { Invoke-Task 'Reparar Windows Update' { T-WUReset } }
-        '30' { Invoke-Task 'Destrabar la impresora' { T-Printer } }
-        '31' { Invoke-Task 'Reiniciar servicios trabados' { M3-Services } }
-        '32' { Invoke-Task 'Restablecer firewall' { M3-Firewall } }
-        '33' { Invoke-Task 'Probar la memoria RAM' { X-RamDiag } -Simple }
-        '34' { Invoke-Task 'Informacion del equipo' { X-Info } -Simple }
-        '35' { Invoke-Task 'Reporte de bateria' { X-Battery } -Simple }
-        '36' { Invoke-Task 'Activacion de Windows' { M3-Activation } -Simple }
-        '37' { Invoke-Task 'Redes WiFi' { T-Wifi } -Simple }
-        '38' { Invoke-Task 'Mantenimiento automatico semanal' { T-Schedule } -Simple }
-        '39' { $global:DryRun = -not $global:DryRun; Write-Log ('Modo simulacion: ' + $global:DryRun) }
-        '40' { Start-Process explorer.exe $global:LogDir }
-        '41' { Show-Advanced }
-        '42' { Open-Manual }
-        '43' { Invoke-Task 'Probar internet' { T-SpeedTest } -Simple }
-        '44' { Invoke-Task 'Cambiar DNS' { T-DNS } }
-        '45' { Invoke-Task 'Programas conectados a internet' { T-Connections } -Simple }
-        '46' { Invoke-Task 'Revisar archivo hosts' { T-Hosts } }
-        '47' { Invoke-Task 'Revisar proxy' { T-Proxy } }
-        '48' { Invoke-Task 'Sincronizar la hora' { T-Time } }
-        '49' { Invoke-Task 'Actualizar drivers' { T-DriverUpdates } }
-        '50' { Invoke-Task 'Clave de producto' { T-ProductKey } -Simple }
-        '51' { Invoke-Task 'Programas instalados' { T-ProgramsList } -Simple }
-        '52' { Invoke-Task 'Reiniciar en modo especial' { T-Reboot } -Simple }
-        '53' { T-WinTools }
-        '54' { Invoke-Task 'Compatibilidad con Windows 11' { T-Win11Check } -Simple }
-        '55' { Invoke-Task 'Historial de fallos' { T-CrashHistory } -Simple }
-        '56' { Invoke-Task 'Dispositivos con problemas' { T-Devices } -Simple }
-        '57' { Invoke-Task 'Que ocupa el disco' { T-DiskUsage } -Simple }
-        '58' { Invoke-Task 'Buscar archivos duplicados' { T-Duplicates } -Simple }
-        '59' { Invoke-Task 'Reparar la busqueda de Windows' { T-SearchRepair } }
-        '60' { Invoke-Task 'Reparar iconos y miniaturas' { T-IconRepair } }
-        '61' { Invoke-Task 'Suspension y energia' { T-PowerIssues } -Simple }
-        '62' { Invoke-Task 'Inicio rapido de Windows' { T-FastStartup } }
-        '63' { Invoke-Task 'Activacion de Office' { T-OfficeStatus } -Simple }
-        '64' { Invoke-Task 'Cuentas de usuario' { T-Users } -Simple }
-        '0'  { Write-Log 'Programa cerrado por el usuario'; exit 0 }
-        default {
-            if ($op) { Write-Host ('   "' + $op + '" no es una opcion valida. Escribe solo el numero, por ejemplo: 4') -ForegroundColor Red; Start-Sleep -Seconds 2 }
+    if (Test-Cancel) { continue }
+    try {
+        switch ($op) {
+            '100' { Invoke-Task 'Dejar al 100%' { Invoke-FixTo100 } }
+            '1'  { Invoke-Task 'Hacer todo preguntando' { Preset-Guided } }
+            '2'  { Invoke-Task 'Hacer todo automatico' { Preset-Auto } }
+            '3'  { Invoke-Task 'Revisar el equipo e informe' { Report-Only } -Simple }
+            '4'  { Invoke-Task 'Borrar archivos temporales y basura' { M1-UserTemp; M1-WinTemp; M1-WUCache; M1-Dumps; M1-Store; M1-Thumbs; M1-DNS; M3-Components } }
+            '5'  { Invoke-Task 'Borrar cache de navegadores' { M1-Browsers } }
+            '6'  { Invoke-Task 'Vaciar papelera' { M1-Recycle } }
+            '7'  { Invoke-Task 'Liberar espacio (hibernacion)' { M2-Hibernate } }
+            '8'  { Invoke-Task 'Buscar archivos grandes' { T-BigFiles } -Simple }
+            '9'  { Invoke-Task 'Quitar apps basura de fabrica' { T-Bloat } }
+            '10' { Invoke-Task 'Maximo rendimiento' { M4-Power; M4-Visual; M4-Game } }
+            '11' { Invoke-Task 'Liberar memoria RAM' { M2-KillBloat; M2-Clipboard; M2-WorkingSets; M2-Standby } }
+            '12' { Invoke-Task 'Programas que arrancan con Windows' { M4-Startup } -Simple }
+            '13' { Invoke-Task 'Programas que consumen mas' { M2-Leak; M2-Priority } -Simple }
+            '14' { Invoke-Task 'Servicios que no se usan' { M4-Services } -Simple }
+            '15' { Invoke-Task 'Desactivar telemetria y anuncios' { M4-Telemetry } }
+            '16' { Invoke-Task 'Medir velocidad del disco' { T-DiskSpeed } -Simple }
+            '17' { Invoke-Task 'Deshacer cambios de velocidad' { X-Revert } }
+            '18' { Invoke-Task 'Actualizaciones de Windows' { X-WindowsUpdate } }
+            '19' { Invoke-Task 'Actualizar programas' { X-Winget } }
+            '20' { Invoke-Task 'Instalar programas basicos' { T-BasicApps } }
+            '21' { Invoke-Task 'Buscar virus' { T-Defender } }
+            '22' { Invoke-Task 'Punto de restauracion' { X-Restore } }
+            '23' { Invoke-Task 'Respaldar archivos del usuario' { T-BackupFiles } }
+            '24' { Invoke-Task 'Respaldar / restaurar drivers' { T-Drivers } }
+            '25' { Invoke-Task 'Reparar archivos de Windows' { M3-DISM; M3-SFC } }
+            '26' { Invoke-Task 'Revisar errores del disco' { M3-Chkdsk } }
+            '27' { Invoke-Task 'Optimizar el disco' { M3-Defrag } }
+            '28' { Invoke-Task 'Reparar internet / red' { M3-Network } }
+            '29' { Invoke-Task 'Reparar Windows Update' { T-WUReset } }
+            '30' { Invoke-Task 'Destrabar la impresora' { T-Printer } }
+            '31' { Invoke-Task 'Reiniciar servicios trabados' { M3-Services } }
+            '32' { Invoke-Task 'Restablecer firewall' { M3-Firewall } }
+            '33' { Invoke-Task 'Probar la memoria RAM' { X-RamDiag } -Simple }
+            '34' { Invoke-Task 'Informacion del equipo' { X-Info } -Simple }
+            '35' { Invoke-Task 'Reporte de bateria' { X-Battery } -Simple }
+            '36' { Invoke-Task 'Activacion de Windows' { M3-Activation } -Simple }
+            '37' { Invoke-Task 'Redes WiFi' { T-Wifi } -Simple }
+            '38' { Invoke-Task 'Mantenimiento automatico semanal' { T-Schedule } -Simple }
+            '39' { $global:DryRun = -not $global:DryRun; Write-Log ('Modo simulacion: ' + $global:DryRun) }
+            '40' { Start-Process explorer.exe $global:LogDir }
+            '41' { Show-Advanced }
+            '42' { Open-Manual }
+            '43' { Invoke-Task 'Probar internet' { T-SpeedTest } -Simple }
+            '44' { Invoke-Task 'Cambiar DNS' { T-DNS } }
+            '45' { Invoke-Task 'Programas conectados a internet' { T-Connections } -Simple }
+            '46' { Invoke-Task 'Revisar archivo hosts' { T-Hosts } }
+            '47' { Invoke-Task 'Revisar proxy' { T-Proxy } }
+            '48' { Invoke-Task 'Sincronizar la hora' { T-Time } }
+            '49' { Invoke-Task 'Actualizar drivers' { T-DriverUpdates } }
+            '50' { Invoke-Task 'Clave de producto' { T-ProductKey } -Simple }
+            '51' { Invoke-Task 'Programas instalados' { T-ProgramsList } -Simple }
+            '52' { Invoke-Task 'Reiniciar en modo especial' { T-Reboot } -Simple }
+            '53' { T-WinTools }
+            '54' { Invoke-Task 'Compatibilidad con Windows 11' { T-Win11Check } -Simple }
+            '55' { Invoke-Task 'Historial de fallos' { T-CrashHistory } -Simple }
+            '56' { Invoke-Task 'Dispositivos con problemas' { T-Devices } -Simple }
+            '57' { Invoke-Task 'Que ocupa el disco' { T-DiskUsage } -Simple }
+            '58' { Invoke-Task 'Buscar archivos duplicados' { T-Duplicates } -Simple }
+            '59' { Invoke-Task 'Reparar la busqueda de Windows' { T-SearchRepair } }
+            '60' { Invoke-Task 'Reparar iconos y miniaturas' { T-IconRepair } }
+            '61' { Invoke-Task 'Suspension y energia' { T-PowerIssues } -Simple }
+            '62' { Invoke-Task 'Inicio rapido de Windows' { T-FastStartup } }
+            '63' { Invoke-Task 'Activacion de Office' { T-OfficeStatus } -Simple }
+            '64' { Invoke-Task 'Cuentas de usuario' { T-Users } -Simple }
+            '65' { Invoke-Task 'BitLocker y clave de recuperacion' { T-BitLocker } -Simple }
+            '66' { Invoke-Task 'Escritorio remoto' { T-RemoteDesktop } -Simple }
+            '67' { Invoke-Task 'Contrasenas guardadas de Windows' { T-Credentials } -Simple }
+            '68' { Invoke-Task 'Historial de memorias USB' { T-UsbHistory } -Simple }
+            '69' { Invoke-Task 'Escanear la red' { T-LanScan } -Simple }
+            '70' { Invoke-Task 'Datos de red' { T-NetInfo } -Simple }
+            '71' { Invoke-Task 'Pasar redes WiFi a otro equipo' { T-WifiTransfer } -Simple }
+            '72' { Invoke-Task 'Unidades de red y carpetas compartidas' { T-NetShares } -Simple }
+            '73' { Invoke-Task 'Reparar el arranque de Windows' { T-BootRepair } -Simple }
+            '74' { Invoke-Task 'Reparar la Tienda y sus apps' { T-StoreRepair } }
+            '75' { Invoke-Task 'Reparar Office' { T-OfficeRepair } -Simple }
+            '76' { Invoke-Task 'Reparar el audio' { T-AudioRepair } }
+            '77' { Invoke-Task 'Quitar dispositivos fantasma' { T-GhostDevices } -Simple }
+            '78' { Invoke-Task 'Reparar perfil temporal' { T-TempProfile } -Simple }
+            '79' { Invoke-Task 'Desinstalar programas' { T-Uninstall } -Simple }
+            '80' { Invoke-Task 'Borrar cache de Teams y Outlook' { T-AppCache } }
+            '81' { Invoke-Task 'BIOS y soporte del fabricante' { T-BiosInfo } -Simple }
+            '82' { Invoke-Task 'Encendidos y apagados' { T-PowerEvents } -Simple }
+            '83' { Invoke-Task 'Migrar a otro equipo' { T-Migrate } -Simple }
+            '84' { Invoke-Task 'Hoja de servicio' { T-ServiceSheet } -Simple }
+            '0'  { Write-Log 'Programa cerrado por el usuario'; exit 0 }
+            default {
+                if ($op) { Write-Host ('   "' + $op + '" no es una opcion valida. Escribe solo el numero, por ejemplo: 4') -ForegroundColor Red; Start-Sleep -Seconds 2 }
+            }
         }
+    } catch {
+        # Un error inesperado ya no cierra el programa: se avisa y se vuelve al menu
+        Write-Host ''
+        Write-Host ('   Ocurrio un error inesperado: ' + $_.Exception.Message) -ForegroundColor Red
+        Write-Host '   El programa sigue abierto y vuelve al menu principal. El detalle quedo en el log (opcion 40).' -ForegroundColor Yellow
+        Write-Log ('[ERROR INESPERADO] opcion ' + $op + ': ' + $_.Exception.Message + ' ' + $_.InvocationInfo.PositionMessage)
+        Wait-Enter
     }
 }
