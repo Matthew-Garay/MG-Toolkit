@@ -9,18 +9,30 @@ Usa solo herramientas que ya trae Windows (DISM, SFC, CHKDSK, Microsoft Defender
 ```
   ==================================================================  Matthew Garay
         MG Toolkit  -  Herramientas de Limpieza y Optimizacion de Windows
-                       v1.0   |   Creado por Matthew Garay
+                       v1.3   |   Creado por Matthew Garay
   ==================================================================
-   HACER TODO (con informe al final)                 SEGURIDAD Y RESPALDO
-       1  Todo PREGUNTANDO (S/N, T = si a todo)        21  Buscar virus (Defender)
-       2  Todo AUTOMATICO, sin preguntar               22  Crear punto de restauracion
-       3  Solo revisar y ver el informe                23  Respaldar archivos del usuario
-                                                       24  Respaldar / restaurar drivers
-   LIMPIEZA
-       4  Borrar temporales y basura                 REPARACION
-       5  Borrar cache de navegadores                  25  Reparar archivos de Windows
-       ...                                             ...
+   HACER TODO (con informe al final)        RED E INTERNET                            REPARACION
+  100  DEJAR AL 100% (arregla, reinicia...)  43  Probar internet (velocidad y fallas)  25  Reparar archivos de Windows
+    1  Todo PREGUNTANDO (S/N, T = si a todo) 44  Cambiar DNS (paginas mas rapidas)     26  Revisar errores del disco
+    2  Todo AUTOMATICO, sin preguntar        ...                                       ...
+    3  Solo revisar y ver el informe
+                                             69  Escanear la red (equipos conectados)  73  Reparar el arranque de Windows
+   LIMPIEZA                                  70  Ver IP, MAC e IP publica              76  Reparar el audio (sin sonido)
+    4  Borrar temporales y basura            ...                                       ...
 ```
+
+Desde la v1.1 el menú se muestra en **3 columnas** (en ventanas angostas pasa a 2 o 1), **todo vuelve al menú principal** al terminar, **Ctrl+C cancela solo la tarea** en curso y un error inesperado **ya no cierra el programa**.
+
+## Novedades de la v1.3
+
+- **Ficha técnica completa (34):** marca, modelo y características de cada pieza: placa, BIOS, TPM, procesador, cada módulo de RAM, discos con salud y desgaste, gráficas, pantallas, red, batería y periféricos. Se exporta en HTML, JSON y una tabla de Excel con todos los equipos revisados.
+- **Privacidad (15):** quita telemetría, anuncios, apps que se instalan solas, Bing en el menú Inicio, Copilot y Recall, widgets, grabación de juegos y Edge en segundo plano. Guarda cada valor original y la opción 17 lo deshace.
+- **Seguridad avanzada (85):** BitLocker, SMBv1, Escritorio remoto sin NLA, administradores, cuentas sin contraseña y puertos abiertos con el programa que los abre.
+- **Pruebas de rendimiento (86):** CPU, RAM y disco con un índice comparable entre equipos.
+- **Historial (87):** cada análisis se guarda y se compara con el anterior.
+- **Informes de energía (88):** batería, consumo y estudio de suspensión de Windows.
+- **Informe nuevo:** navegación lateral, medidor por área, gráfica del índice de confiabilidad de 30 días, gráfica de la puntuación, filtros y buscador, modo oscuro y botón para PDF.
+- La consulta de la licencia de Windows pasó de unos 50 segundos a 2, lo que acelera las opciones 3 y 100.
 
 ## Inicio rápido
 
@@ -39,21 +51,34 @@ Para ver lo que haría sin cambiar nada, activa el **modo simulación** (opción
 | Área | Herramientas |
 |---|---|
 | **Hacer todo** | Todo preguntando paso a paso (S / N / T = sí a todo) · Todo automático · Solo diagnóstico con informe |
-| **Limpieza** | Temporales y basura · Caché de navegadores · Papelera · Hibernación · Buscar archivos grandes · Quitar apps basura de fábrica · Ver qué ocupa el disco · Buscar archivos duplicados |
-| **Velocidad** | Máximo rendimiento · Liberar RAM · Programas de inicio · Qué consume más · Servicios sin uso · Telemetría y anuncios · Medir velocidad del disco · Inicio rápido · Deshacer cambios |
-| **Actualizar** | Actualizaciones de Windows · Actualizar drivers · Actualizar todos los programas · Instalar programas básicos (Chrome, 7-Zip, VLC, AnyDesk…) · Compatibilidad con Windows 11 |
-| **Red e internet** | Probar internet (router, DNS, velocidad) · Cambiar DNS · Programas conectados a internet · Archivo hosts · Quitar proxy de publicidad · Sincronizar la hora |
-| **Seguridad y respaldo** | Buscar virus con Defender (rápido, completo y sin conexión) · Punto de restauración · Respaldar archivos a USB · Respaldar y restaurar drivers · Cuentas de usuario |
-| **Reparación** | DISM + SFC · CHKDSK · Optimizar disco · Reparar internet · Reparar Windows Update · Destrabar impresora · Reiniciar servicios · Firewall · Probar RAM · Dispositivos sin driver · Reparar búsqueda · Reparar iconos · Problemas de suspensión |
-| **Información** | Datos del equipo y salud del disco · Batería · Activación de Windows y Office · Contraseñas y reporte de WiFi · Clave de producto · Lista de programas instalados · Historial de fallos y pantallas azules |
+| **Limpieza** | Temporales y basura · Caché de navegadores · Papelera · Hibernación · Buscar archivos grandes · Quitar apps basura de fábrica · Ver qué ocupa el disco · Buscar archivos duplicados · Caché de Teams y Outlook |
+| **Velocidad** | Máximo rendimiento · Liberar RAM · Programas de inicio · Qué consume más · Servicios sin uso · Telemetría, anuncios, Bing, Copilot y widgets · Medir velocidad del disco · Pruebas de rendimiento · Inicio rápido · Deshacer cambios |
+| **Actualizar** | Actualizaciones de Windows · Actualizar drivers · Actualizar todos los programas · Instalar programas básicos (Chrome, 7-Zip, VLC, AnyDesk…) · Compatibilidad con Windows 11 · Desinstalar programas |
+| **Red e internet** | Probar internet (router, DNS, velocidad) · Cambiar DNS · Programas conectados a internet · Archivo hosts · Quitar proxy de publicidad · Sincronizar la hora · Escanear la red local · IP, MAC e IP pública · Pasar redes WiFi a otro equipo · Unidades de red y carpetas compartidas |
+| **Seguridad y respaldo** | Buscar virus con Defender (rápido, completo y sin conexión) · Punto de restauración · Respaldar archivos a USB · Respaldar y restaurar drivers · Cuentas de usuario · Seguridad avanzada (puertos abiertos, SMBv1, Escritorio remoto, administradores) · BitLocker y clave de recuperación · Escritorio remoto · Contraseñas guardadas de Windows · Historial de memorias USB |
+| **Reparación** | DISM + SFC · CHKDSK · Optimizar disco · Reparar internet · Reparar Windows Update · Destrabar impresora · Reiniciar servicios · Firewall · Probar RAM · Dispositivos sin driver · Reparar búsqueda · Reparar iconos · Problemas de suspensión · Arranque de Windows · Tienda y sus apps · Office · Audio · Dispositivos fantasma · Perfil temporal de usuario |
+| **Información** | Ficha técnica completa (exportable a JSON y Excel) · Historial de análisis · Informes de energía · Batería · Activación de Windows y Office · Contraseñas y reporte de WiFi · Clave de producto · Lista de programas instalados · Historial de fallos y pantallas azules · BIOS y soporte del fabricante · Encendidos y apagados inesperados |
+| **Técnico** | Migrar a otro equipo (programas, WiFi, drivers y archivos) · Hoja de servicio para el cliente (HTML para imprimir o PDF) |
 | **Sistema** | Mantenimiento semanal programado · Reiniciar en modo seguro o a la BIOS · Atajos a 22 herramientas de Windows |
+
+## Dejar al 100% (opción 100)
+
+Deja Windows sin pendientes, solo:
+
+1. Revisa el equipo y anota la puntuación de inicio.
+2. Crea un punto de restauración, limpia, actualiza el antivirus y busca virus, repara Windows (DISM + SFC + CHKDSK) e instala actualizaciones y drivers de Windows Update.
+3. Vuelve a revisar y arregla cada pendiente que quede: servicios, firewall, Defender, UAC, modo seguro, espacio, DNS, programas esenciales…
+4. Si hace falta, **reinicia solo** y, al iniciar sesión, **continúa donde se quedó** (hasta 5 rondas; cada problema se intenta como máximo 2 veces).
+
+Cada paso muestra una barra de progreso ("Paso 3 de 10") y al final aparece un panel de **antes y después** con colores. Ctrl+C lo cancela; la opción 100 lo retoma después.
 
 ## El informe
 
 Al terminar las opciones 1, 2 o 3 se abre un informe HTML (guardado en `Escritorio\MG Toolkit - Informes`) con:
 
-- **Puntuación de 0 a 100** del estado de Windows.
+- **Puntuación de 0 a 100** del estado de Windows. Solo cuenta **lo que se puede arreglar con software**: un equipo bien reparado llega a 100.
 - **Lo que falta para tener Windows al 100%**, con la solución de cada problema.
+- **Notas y sugerencias** aparte, que no bajan la puntuación: hardware (RAM, disco, batería), historial de los últimos 30 días (apagados, pantallas azules) y cosas que necesita revisar el técnico (activación, drivers del fabricante, hosts, proxy).
 - **Programas y herramientas que faltan**, con el comando para instalarlos.
 - Diagnóstico de Windows, seguridad, hardware, drivers, estabilidad (pantallas azules, errores de disco) e internet.
 
@@ -66,7 +91,7 @@ Al terminar las opciones 1, 2 o 3 se abre un informe HTML (guardado en `Escritor
 - No borra una **IP fija** al reparar la red.
 - El respaldo de archivos **solo copia**: nunca borra ni mueve.
 - Las contraseñas WiFi **no se guardan** en ningún archivo.
-- Los cambios de velocidad se deshacen con una opción del menú (17).
+- Los cambios de velocidad y de privacidad se deshacen con una opción del menú (17), que restaura el valor original de cada ajuste.
 
 ## Requisitos
 
