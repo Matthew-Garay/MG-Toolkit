@@ -1,6 +1,6 @@
 # Manual de MG Toolkit
 
-**Herramientas de Limpieza y Optimización de Windows** · v1.2 · Creado por **Matthew Garay**
+**Herramientas de Limpieza y Optimización de Windows** · v1.3 · Creado por **Matthew Garay**
 
 Funciona en **Windows 7, 8, 8.1, 10 y 11**.
 
@@ -63,6 +63,12 @@ Cuando el programa pregunta, responde:
 | Puerto COM ocupado o USB que no se reconoce | **77** |
 | Quién está conectado a la red | **69** |
 | Conectar `Z:` a una carpeta del servidor | **72** |
+| Datos completos del equipo (marca, modelo, piezas, serie) | **34** |
+| Quitar telemetría, anuncios, Bing, Copilot y widgets | **15** (se deshace con **17**) |
+| Revisar puertos abiertos, SMBv1, Escritorio remoto y cuentas | **85** |
+| Saber si un equipo es rápido o lento comparado con otros | **86** |
+| Ver qué mejoró desde la visita anterior | **87** |
+| La batería dura poco o gasta en suspensión | **88** |
 
 ## 3. Las opciones
 
@@ -87,9 +93,12 @@ Cuando el programa pregunta, responde:
 - **12** Programas de inicio (`D 3` desactiva el 3, `A 3` lo reactiva)
 - **13** Qué programas consumen más
 - **14** Servicios sin uso (`3 M` manual, `3 D` deshabilitar, `3 A` volver a automático)
-- **15** Telemetría y anuncios
+- **15** Quitar telemetría, anuncios y molestias. Muestra qué está activo y eliges qué quitar:
+  telemetría y recolección de datos · anuncios, sugerencias y apps que se instalan solas · búsqueda de Bing en el menú Inicio · Copilot y Recall · widgets, noticias y chat · grabación de juegos en segundo plano · Edge en segundo plano y sus sugerencias · aviso de Teclas especiales y extensiones de archivo ocultas.
+  Guarda el valor original de cada ajuste y **17** lo deja exactamente como estaba. No toca el antivirus, Windows Update, la Tienda ni el informe de errores
 - **16** Medir velocidad del disco (LENTO = disco mecánico)
-- **17** **Deshacer** los cambios de velocidad
+- **17** **Deshacer** los cambios de velocidad y de privacidad
+- **86** Pruebas de rendimiento: procesador (un núcleo y todos), memoria RAM (velocidad y tiempo de respuesta) y disco. Da un **índice MG** comparable entre equipos (1000 = laptop de gama media de 2023 con Ryzen 5 y DDR5) y una tabla con todos los equipos medidos
 - **62** Inicio rápido de Windows: activarlo o desactivarlo (desactivado, "Apagar" apaga del todo)
 
 **Actualizar e instalar**
@@ -113,6 +122,7 @@ Cuando el programa pregunta, responde:
 - **23** Respaldar archivos a una USB (solo copia, nunca borra)
 - **24** Respaldar o restaurar drivers
 - **64** Cuentas de usuario: quién es administrador, cuentas activas y último inicio. Ofrece desactivar la cuenta de invitado
+- **85** Seguridad avanzada: cifrado BitLocker, SMBv1 (el protocolo de WannaCry), Escritorio remoto sin autenticación a nivel de red, administradores, cuenta Administrador integrada, cuentas sin contraseña obligatoria y puertos abiertos con el programa que los abre. Ofrece corregir lo que se puede
 
 **Reparación**
 - **25** Reparar archivos de Windows (DISM + SFC)
@@ -129,7 +139,7 @@ Cuando el programa pregunta, responde:
 - **60** Reparar iconos en blanco o equivocados (el escritorio parpadea unos segundos)
 - **61** Problemas de suspensión: qué impide que se suspenda, qué lo despertó, y un informe de energía
 
-**Información:** **34** datos del equipo · **35** batería · **36** activación · **37** contraseñas WiFi · **50** clave de producto de Windows · **51** lista de programas instalados (se guarda en un archivo) · **55** historial de fallos: pantallas azules con su causa probable, apagados inesperados, errores del disco y programas que se cierran solos · **63** activación de Office (avisa si es una activación no original). Las claves y contraseñas solo se muestran en pantalla, nunca se guardan.
+**Información:** **34** ficha técnica completa: fabricante, modelo, serie, placa, BIOS, TPM, procesador, cada módulo de RAM (marca, tipo, velocidad, ranura), discos (salud, temperatura, desgaste, horas), tarjetas gráficas, pantallas, red, batería (ciclos y desgaste), cámara, Bluetooth e impresoras. Se guarda en HTML, en JSON y en una tabla de Excel con todos los equipos revisados · **87** historial de análisis: compara dos revisiones y muestra qué se arregló y qué empeoró · **88** informes de energía: batería, consumo (60 s) y estudio de suspensión · **35** batería · **36** activación · **37** contraseñas WiFi · **50** clave de producto de Windows · **51** lista de programas instalados (se guarda en un archivo) · **55** historial de fallos: pantallas azules con su causa probable, apagados inesperados, errores del disco y programas que se cierran solos · **63** activación de Office (avisa si es una activación no original). Las claves y contraseñas solo se muestran en pantalla, nunca se guardan.
 
 **Herramientas de técnico (nuevas en v1.1)**
 
@@ -175,6 +185,16 @@ Las opciones **1**, **2** y **3** terminan con un informe que se abre en el nave
 - **Notas y sugerencias** (no bajan la puntuación): hardware, historial de los últimos 30 días (apagados inesperados, pantallas azules), activación, drivers del fabricante, archivo hosts y proxy.
 - **Lo que falta para tener Windows al 100%**, con la solución de cada problema.
 - **Programas que faltan**, con cómo instalarlos.
+- **Ficha técnica** completa del equipo.
+- **Seguridad** con la tabla de puertos abiertos.
+- **Estabilidad**: gráfica del índice de confiabilidad de Windows de los últimos 30 días, con los días que hubo fallos.
+- **Rendimiento**: resultado de la opción 86 y enlaces a los informes de energía.
+- **Historial**: gráfica de la puntuación y comparación con el análisis anterior.
+- **Diagnóstico completo** con filtros por estado y buscador.
+
+El informe tiene modo claro y oscuro y un botón para imprimirlo o guardarlo en PDF. Cada análisis se guarda en `ProgramData\MGToolkit\Historial` (los 60 más recientes).
+
+**Inventario de varios equipos:** si ejecutas MG Toolkit desde una **USB**, la ficha (JSON), `inventario_equipos.csv` y `comparativa_rendimiento.csv` se guardan en la carpeta `MG Toolkit - Inventario` de la USB, así juntas los datos de todos los equipos que revisas. Si no, se guardan en la carpeta de informes.
 
 Un disco mecánico (HDD), poca RAM o una batería gastada no se arreglan con ningún programa: el informe indica qué pieza cambiar.
 
@@ -190,7 +210,7 @@ Un disco mecánico (HDD), poca RAM o una batería gastada no se arreglan con nin
 
 | Cambio | Cómo deshacerlo |
 |---|---|
-| Velocidad, efectos visuales, telemetría | Opción **17** |
+| Velocidad, efectos visuales, telemetría, anuncios, Bing, Copilot, widgets, Edge | Opción **17** |
 | Un programa de inicio | Opción **12** → `A número` |
 | Un servicio | Opción **14** → `número A` |
 | Inicio rápido | Opción **62** otra vez |
@@ -218,6 +238,9 @@ El programa detecta la versión de Windows y se adapta solo. En las versiones an
 | Quitar dispositivos fantasma (77) | Solo los muestra en el Administrador de dispositivos | Lo mismo (quitar necesita Windows 10 2004+) |
 | Desinstalar con winget (79), reinstalar programas al migrar (83) | Usa el desinstalador del programa / la lista en texto | Igual |
 | Reconstruir el arranque con BitLocker activo (73) | Suspende BitLocker a mano antes | Sí |
+| Privacidad (15) | Solo telemetría y teclado (no hay anuncios, Bing, Copilot ni widgets) | Telemetría, anuncios y teclado |
+| Ficha técnica (34) | Sin salud ni desgaste de discos | Completa |
+| Estudio de suspensión (88) | No | Solo 8.1, en equipos con espera moderna |
 
 > **Windows 7 y 8 ya no reciben parches de seguridad.** El informe lo marca como problema crítico y recomienda pasar a Windows 11 si el equipo es compatible.
 

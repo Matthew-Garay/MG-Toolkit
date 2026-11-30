@@ -30,7 +30,7 @@ $ErrorActionPreference = 'Continue'
 $ProgressPreference    = 'SilentlyContinue'
 $global:AppName   = 'MG Toolkit - Herramientas de Limpieza y Optimizacion de Windows'
 $global:AppAuthor = 'Matthew Garay'
-$global:AppVer    = '1.2'
+$global:AppVer    = '1.3'
 try { $Host.UI.RawUI.WindowTitle = $global:AppName + ' v' + $global:AppVer + ' - por ' + $global:AppAuthor } catch {}
 
 # ---------- Verificacion de privilegios de administrador ----------
@@ -820,7 +820,7 @@ function M3-Firewall {
 function M3-Activation {
     Write-Section 'Estado de activacion de Windows'
     $map = @{ 0 = 'Sin licencia'; 1 = 'ACTIVADO'; 2 = 'Periodo de gracia'; 3 = 'Gracia adicional'; 4 = 'Gracia (no original)'; 5 = 'NO ACTIVADO (notificacion)'; 6 = 'Gracia extendida' }
-    $lic = @(Get-CimInstance SoftwareLicensingProduct -Filter "PartialProductKey IS NOT NULL AND Name LIKE 'Windows%'" -ErrorAction SilentlyContinue)
+    $lic = @(Get-CimInstance SoftwareLicensingProduct -Filter "ApplicationID='55c92734-d682-4d71-983e-d6ec3f16059f' AND PartialProductKey IS NOT NULL" -ErrorAction SilentlyContinue)
     foreach ($l in $lic) {
         $st = $map[[int]$l.LicenseStatus]
         $color = 'Yellow'; if ($l.LicenseStatus -eq 1) { $color = 'Green' }
@@ -1049,35 +1049,6 @@ function M4-Game {
     }
 }
 
-function M4-Telemetry {
-    Write-Section 'Telemetria y diagnosticos'
-    foreach ($s in @('DiagTrack', 'dmwappushservice')) {
-        if (Get-Service -Name $s -ErrorAction SilentlyContinue) {
-            Step ('Detener y deshabilitar servicio ' + $s) { Stop-Service -Name $s -Force -ErrorAction SilentlyContinue; Set-Service -Name $s -StartupType Disabled -ErrorAction Stop }
-        }
-    }
-    Step 'Directiva: telemetria al minimo' { Set-Reg 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\DataCollection' 'AllowTelemetry' 0 }
-    Step 'Desactivar Cortana' { Set-Reg 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\Windows Search' 'AllowCortana' 0 }
-    Step 'Desactivar ID de publicidad' { Set-Reg 'HKCU:\Software\Microsoft\Windows\CurrentVersion\AdvertisingInfo' 'Enabled' 0 }
-    Step 'Desactivar sugerencias y anuncios de Windows' {
-        $cdm = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\ContentDeliveryManager'
-        foreach ($v in @('SubscribedContent-338388Enabled', 'SubscribedContent-338389Enabled', 'SubscribedContent-353694Enabled', 'SystemPaneSuggestionsEnabled', 'SilentInstalledAppsEnabled')) { Set-Reg $cdm $v 0 }
-    }
-    $tasks = @(
-        @('\Microsoft\Windows\Application Experience\', 'Microsoft Compatibility Appraiser'),
-        @('\Microsoft\Windows\Application Experience\', 'ProgramDataUpdater'),
-        @('\Microsoft\Windows\Customer Experience Improvement Program\', 'Consolidator'),
-        @('\Microsoft\Windows\Customer Experience Improvement Program\', 'UsbCeip'),
-        @('\Microsoft\Windows\DiskDiagnostic\', 'Microsoft-Windows-DiskDiagnosticDataCollector'))
-    foreach ($t in $tasks) {
-        $tp = $t[0]; $tn = $t[1]
-        $null = schtasks.exe /Query /TN ($tp + $tn) 2>&1
-        if ($LASTEXITCODE -eq 0) {
-            Step ('Desactivar tarea de telemetria: ' + $tn) { schtasks.exe /Change /TN ($tp + $tn) /Disable }
-        }
-    }
-}
-
 function M4-Services {
     $svcs = @(
         @('XblAuthManager', 'Xbox Live: autenticacion'),
@@ -1134,43 +1105,6 @@ function X-Restore {
     }
 }
 
-function X-Info {
-    Write-Section 'Informacion del equipo'
-    $cs   = Get-CimInstance Win32_ComputerSystem
-    $os   = Get-CimInstance Win32_OperatingSystem
-    $cpu  = Get-CimInstance Win32_Processor | Select-Object -First 1
-    $bios = Get-CimInstance Win32_BIOS
-    $gpu  = (Get-CimInstance Win32_VideoController | ForEach-Object { $_.Name }) -join ', '
-    $slots = (Get-CimInstance Win32_PhysicalMemoryArray | Measure-Object MemoryDevices -Sum).Sum
-    $mods = @(Get-CimInstance Win32_PhysicalMemory)
-    $lines = @(
-        ('  Equipo        : ' + $cs.Manufacturer + ' ' + $cs.Model),
-        ('  No. de serie  : ' + $bios.SerialNumber),
-        ('  Windows       : ' + $os.Caption + ' (build ' + $os.BuildNumber + ')'),
-        ('  Procesador    : ' + $cpu.Name.Trim() + ' - ' + $cpu.NumberOfCores + ' nucleos / ' + $cpu.NumberOfLogicalProcessors + ' hilos'),
-        ('  RAM total     : ' + [math]::Round($cs.TotalPhysicalMemory / 1GB, 1) + ' GB  (' + $mods.Count + ' modulo(s) en ' + $slots + ' ranura(s))'),
-        ('  Grafica       : ' + $gpu),
-        ('  Encendido desde: ' + $os.LastBootUpTime))
-    foreach ($l in $lines) { Write-Host $l; Write-Log $l }
-    foreach ($m in $mods) { Write-Host ('     - {0} GB  {1} MHz  {2}' -f ($m.Capacity / 1GB), $m.Speed, $m.Manufacturer) }
-    Write-Host ''
-    Write-Host '  Discos fisicos:' -ForegroundColor Cyan
-    if (Test-Cmd 'Get-PhysicalDisk') {
-        Get-PhysicalDisk | Select-Object FriendlyName, MediaType, @{ n = 'Tamano (GB)'; e = { [math]::Round($_.Size / 1GB) } }, HealthStatus | Show-Table
-    } else {
-        Get-Win7Disks | Select-Object Disco, 'Tamano (GB)', Salud | Show-Table
-    }
-    try {
-        Get-PhysicalDisk | Get-StorageReliabilityCounter -ErrorAction Stop |
-            Select-Object @{ n = 'Disco'; e = { $_.DeviceId } }, @{ n = 'Desgaste %'; e = { $_.Wear } }, @{ n = 'Temp C'; e = { $_.Temperature } }, @{ n = 'Errores lectura'; e = { $_.ReadErrorsUncorrected } }, @{ n = 'Horas uso'; e = { $_.PowerOnHours } } | Show-Table
-    } catch {}
-    Write-Host '  Espacio en unidades:' -ForegroundColor Cyan
-    Get-CimInstance Win32_LogicalDisk -Filter 'DriveType=3' | Select-Object DeviceID,
-        @{ n = 'Total (GB)'; e = { [math]::Round($_.Size / 1GB, 1) } },
-        @{ n = 'Libre (GB)'; e = { [math]::Round($_.FreeSpace / 1GB, 1) } },
-        @{ n = '% libre'; e = { [math]::Round($_.FreeSpace * 100 / $_.Size) } } | Show-Table
-}
-
 function X-Battery {
     Write-Section 'Reporte de bateria'
     if (-not (Get-CimInstance Win32_Battery -ErrorAction SilentlyContinue)) { Write-Host '  Este equipo no tiene bateria.'; return }
@@ -1212,6 +1146,8 @@ function X-RamDiag {
 }
 
 function X-Revert {
+    Write-Section 'Deshacer cambios de privacidad'
+    Restore-TrackedChanges
     Write-Section 'Deshacer cambios de rendimiento'
     Step 'Plan de energia Equilibrado' { powercfg -setactive 381b4222-f694-41f0-9685-ff5bb260df2e }
     Step 'Restaurar efectos visuales' {
@@ -1231,6 +1167,7 @@ function X-Revert {
         Start-Service -Name DiagTrack -ErrorAction SilentlyContinue
     }
     Write-Host '  Los servicios cambiados en "Control de servicios" se restauran desde ese mismo menu.' -ForegroundColor DarkGray
+    Complete-Privacy
 }
 
 # =====================================================================
@@ -1443,7 +1380,10 @@ function Get-SevRank([string]$s) {
 $global:NoteItems = @('Version de Windows', 'Compatibilidad con Windows 11', 'Activacion', 'Virus (30 dias)', 'Archivo hosts', 'Proxy',
     'Memoria RAM', 'Salud del disco', 'Disco de Windows', 'Desgaste del SSD', 'Temperatura del disco', 'Tipo de disco', 'Bateria',
     'Driver de video', 'BIOS / UEFI', 'Pantallas azules (30 dias)', 'Apagados inesperados (30 dias)', 'Errores de disco (30 dias)',
-    'Errores de hardware WHEA (30 dias)', 'Programas que se cierran solos', 'Programas al inicio', 'winget (instalador de programas)')
+    'Errores de hardware WHEA (30 dias)', 'Programas que se cierran solos', 'Programas al inicio', 'winget (instalador de programas)',
+    'Cifrado del disco (BitLocker)', 'SMBv1 (protocolo antiguo)', 'Escritorio remoto', 'Administradores del equipo', 'Cuenta Administrador integrada',
+    'Cuentas sin contrasena obligatoria', 'Contrasenas que nunca caducan', 'Puertos abiertos peligrosos', 'Puertos abiertos a revisar', 'Puertos abiertos',
+    'Indice de confiabilidad')
 
 function Get-CheckKind([string]$item, [string]$status) {
     if ($global:NoteItems -contains $item) { return 'Nota' }
@@ -1544,7 +1484,7 @@ function Get-Diagnostics {
         Add-Check 'Windows' 'Version de Windows' 'OK' $verTxt
     }
 
-    $lic = @(Get-CimInstance SoftwareLicensingProduct -Filter "PartialProductKey IS NOT NULL AND Name LIKE 'Windows%'" -ErrorAction SilentlyContinue)
+    $lic = @(Get-CimInstance SoftwareLicensingProduct -Filter "ApplicationID='55c92734-d682-4d71-983e-d6ec3f16059f' AND PartialProductKey IS NOT NULL" -ErrorAction SilentlyContinue)
     if (@($lic | Where-Object { $_.LicenseStatus -eq 1 }).Count -gt 0) { Add-Check 'Windows' 'Activacion' 'OK' 'Windows activado' }
     else { Add-Check 'Windows' 'Activacion' 'CRITICO' 'Windows NO esta activado' 'Activar Windows con una licencia original (Configuracion > Activacion).' }
 
@@ -1791,125 +1731,14 @@ function Get-Diagnostics {
         if ($s.Ok) { Add-Check 'Programas esenciales' $s.N 'OK' 'Instalado' }
         else { Add-Check 'Programas esenciales' $s.N $s.S 'No instalado' $s.W; Add-Missing $s.N $s.Id $s.W }
     }
+
+    # ------------------------- SEGURIDAD AVANZADA Y CONFIABILIDAD -------------------------
+    Add-SecurityAuditChecks
+    if (-not $global:Results.ContainsKey('Rel')) { Write-Host '  Leyendo el monitor de confiabilidad de Windows...'; $global:Results['Rel'] = Get-ReliabilityData 30 }
+    Add-ReliabilityCheck $global:Results['Rel']
 }
 
 function Enc-Html([string]$s) { return [System.Security.SecurityElement]::Escape($s) }
-
-function Write-HtmlReport([int]$score, [string]$label) {
-    $os   = Get-CimInstance Win32_OperatingSystem
-    $cs   = Get-CimInstance Win32_ComputerSystem
-    $cpu  = (Get-CimInstance Win32_Processor | Select-Object -First 1).Name.Trim()
-    $gpu  = (Get-CimInstance Win32_VideoController | ForEach-Object { $_.Name }) -join ', '
-    $bios = Get-CimInstance Win32_BIOS
-    $col = '#1a7f37'; if ($score -lt 80) { $col = '#9a6700' }; if ($score -lt 50) { $col = '#cf222e' }
-    $crit = @($global:Checks | Where-Object { $_.Tipo -eq 'Arreglable' -and $_.Estado -eq 'CRITICO' }).Count
-    $warn = @($global:Checks | Where-Object { $_.Tipo -eq 'Arreglable' -and $_.Estado -eq 'ATENCION' }).Count
-    $nNotes = @($global:Checks | Where-Object { $_.Tipo -eq 'Nota' -and $_.Estado -ne 'OK' }).Count
-    $sorted =@($global:Checks | Sort-Object -Property @{ Expression = { Get-SevRank $_.Estado } }, Categoria)
-    $todo = @($sorted | Where-Object { $_.Estado -ne 'OK' })
-    $css = @'
-body{font-family:'Segoe UI',Arial,sans-serif;background:#f4f5f7;color:#1f2328;margin:0;padding:24px 16px}
-.wrap{max-width:1050px;margin:0 auto}
-h1{margin:0 0 4px;font-size:26px}
-h2{font-size:19px;margin:30px 0 10px;border-bottom:2px solid #d0d7de;padding-bottom:6px}
-.sub{color:#59636e;margin:0 0 18px}
-.top{display:flex;gap:28px;align-items:center;background:#fff;border:1px solid #d0d7de;border-radius:10px;padding:18px 22px;flex-wrap:wrap}
-.score{font-size:52px;font-weight:700;color:COLOR;line-height:1}
-.score small{font-size:18px;color:#59636e}
-.bar{height:12px;background:#e6e8eb;border-radius:6px;overflow:hidden;margin-top:10px;width:260px;max-width:100%}
-.bar div{height:100%;background:COLOR}
-table{width:100%;border-collapse:collapse;background:#fff;border:1px solid #d0d7de;font-size:14px}
-th,td{padding:8px 10px;border-bottom:1px solid #eaeef2;text-align:left;vertical-align:top}
-th{background:#f6f8fa;font-weight:600}
-.b{display:inline-block;padding:2px 8px;border-radius:10px;font-size:12px;font-weight:700;white-space:nowrap}
-.CRITICO,.ERROR{background:#ffebe9;color:#cf222e}.ATENCION,.AVISO{background:#fff8c5;color:#9a6700}.INFO{background:#ddf4ff;color:#0969da}.OK{background:#dafbe1;color:#1a7f37}
-.rec{color:#59636e;font-size:13px;margin-top:4px}
-code{background:#f6f8fa;border:1px solid #d0d7de;padding:1px 6px;border-radius:4px;font-size:12px}
-.ok100{background:#dafbe1;color:#1a7f37;padding:14px;border-radius:8px;font-weight:600}
-.foot{color:#59636e;font-size:12px;margin-top:26px}
-@media print{body{background:#fff}}
-'@
-    $css = $css.Replace('COLOR', $col)
-    $h = New-Object System.Text.StringBuilder
-    $add = { param($s) [void]$h.AppendLine($s) }
-
-    & $add ('<!doctype html><html lang="es"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Informe ' + (Enc-Html $env:COMPUTERNAME) + '</title><style>' + $css + '</style></head><body><div class="wrap">')
-    & $add ('<h1>Informe de mantenimiento: ' + (Enc-Html $env:COMPUTERNAME) + '</h1>')
-    & $add ('<p class="sub">' + (Enc-Html ($cs.Manufacturer + ' ' + $cs.Model)) + ' &middot; ' + (Get-Date -Format 'dd/MM/yyyy HH:mm') + '</p>')
-    & $add ('<div class="top"><div><div class="score">' + $score + '<small> / 100</small></div><div class="bar"><div style="width:' + $score + '%"></div></div></div>')
-    & $add ('<div><b>Estado de Windows: ' + $label + '</b><br>' + $crit + ' problema(s) critico(s) &middot; ' + $warn + ' punto(s) de atencion &middot; ' + $nNotes + ' nota(s) que no cuentan &middot; ' + @($global:Missing).Count + ' herramienta(s) faltante(s)</div></div>')
-
-    if ($global:Results.ContainsKey('Inicio')) {
-        $okN  = @($global:StepLog | Where-Object { $_.Estado -eq 'OK' }).Count
-        $avN  = @($global:StepLog | Where-Object { $_.Estado -eq 'AVISO' }).Count
-        $erN  = @($global:StepLog | Where-Object { $_.Estado -eq 'ERROR' }).Count
-        $wuOk = @($global:Results['WU_Instaladas'])
-        $wuTxt = 'Ninguna (ya estaba al dia)'; if ($wuOk.Count -gt 0 -and $wuOk[0]) { $wuTxt = ($wuOk | ForEach-Object { Enc-Html $_ }) -join '<br>' }
-        & $add '<h2>Lo que se hizo</h2><table>'
-        & $add ('<tr><th style="width:260px">Espacio liberado</th><td>' + (Format-Size $global:Freed) + '</td></tr>')
-        & $add ('<tr><th>Libre en ' + $env:SystemDrive + '</th><td>' + (Format-Size $global:Results['LibreAntes']) + ' &rarr; ' + (Format-Size $global:Results['LibreDespues']) + '</td></tr>')
-        & $add ('<tr><th>RAM libre</th><td>' + $global:Results['RamAntes'] + ' GB &rarr; ' + $global:Results['RamDespues'] + ' GB</td></tr>')
-        & $add ('<tr><th>Tareas ejecutadas</th><td>' + $okN + ' correctas &middot; ' + $avN + ' con aviso &middot; ' + $erN + ' con error</td></tr>')
-        & $add ('<tr><th>Actualizaciones de Windows instaladas</th><td>' + $wuTxt + '</td></tr>')
-        & $add ('<tr><th>Duracion</th><td>' + ((Get-Date) - $global:Results['Inicio']).ToString('hh\:mm\:ss') + '</td></tr>')
-        & $add '</table>'
-    }
-
-    $fixL  = @($todo | Where-Object { $_.Tipo -eq 'Arreglable' -and $_.Estado -ne 'INFO' })
-    $noteL = @($todo | Where-Object { $_.Tipo -eq 'Nota' -or $_.Estado -eq 'INFO' })
-    $rowFn = { param($c) & $add ('<tr><td><span class="b ' + $c.Estado + '">' + $c.Estado + '</span></td><td>' + (Enc-Html $c.Categoria) + '</td><td><b>' + (Enc-Html $c.Elemento) + ':</b> ' + (Enc-Html $c.Detalle) + '<div class="rec">&#10148; ' + (Enc-Html $c.Recomendacion) + '</div></td></tr>') }
-    & $add '<h2>Lo que falta para tener Windows al 100%</h2>'
-    if ($fixL.Count -eq 0) { & $add '<div class="ok100">Nada. Todo lo que se puede arreglar esta en orden.</div>' }
-    else {
-        & $add '<p class="sub">MG Toolkit puede arreglar todo esto solo con la opcion <b>100 (Dejar al 100%)</b>.</p>'
-        & $add '<table><tr><th>Estado</th><th>Area</th><th>Problema y solucion</th></tr>'
-        foreach ($c in $fixL) { & $rowFn $c }
-        & $add '</table>'
-    }
-    if ($noteL.Count -gt 0) {
-        & $add '<h2>Notas y sugerencias</h2><p class="sub">Hardware, historial de los ultimos 30 dias o cosas que necesita revisar el tecnico. No bajan la puntuacion.</p>'
-        & $add '<table><tr><th>Estado</th><th>Area</th><th>Detalle y recomendacion</th></tr>'
-        foreach ($c in $noteL) { & $rowFn $c }
-        & $add '</table>'
-    }
-
-    if (@($global:Missing).Count -gt 0) {
-        & $add '<h2>Herramientas y programas que faltan</h2><table><tr><th>Programa</th><th>Para que sirve</th><th>Como instalarlo</th></tr>'
-        foreach ($m in $global:Missing) {
-            $how = 'Windows Update / Microsoft Store'
-            if (-not $global:IsWin10) { $how = 'Descargar desde la pagina oficial' }
-            if ($m.Id -and $global:IsWin10) { $how = '<code>winget install --id ' + (Enc-Html $m.Id) + ' -e</code>' }
-            & $add ('<tr><td>' + (Enc-Html $m.Nombre) + '</td><td>' + (Enc-Html $m.Rec) + '</td><td>' + $how + '</td></tr>')
-        }
-        & $add '</table>'
-    }
-
-    & $add '<h2>Diagnostico completo</h2><table><tr><th>Estado</th><th>Area</th><th>Elemento</th><th>Detalle</th></tr>'
-    foreach ($c in $sorted) {
-        & $add ('<tr><td><span class="b ' + $c.Estado + '">' + $c.Estado + '</span></td><td>' + (Enc-Html $c.Categoria) + '</td><td>' + (Enc-Html $c.Elemento) + '</td><td>' + (Enc-Html $c.Detalle) + '</td></tr>')
-    }
-    & $add '</table>'
-
-    $issues = @($global:StepLog | Where-Object { $_.Estado -ne 'OK' })
-    if ($issues.Count -gt 0) {
-        & $add '<h2>Avisos y errores durante el mantenimiento</h2><table><tr><th>Estado</th><th>Tarea</th><th>Detalle</th></tr>'
-        foreach ($i in $issues) { & $add ('<tr><td><span class="b ' + $i.Estado + '">' + $i.Estado + '</span></td><td>' + (Enc-Html $i.Tarea) + '</td><td>' + (Enc-Html $i.Detalle) + '</td></tr>') }
-        & $add '</table>'
-    }
-
-    & $add '<h2>Datos del equipo</h2><table>'
-    $rows = @(
-        @('Equipo', ($cs.Manufacturer + ' ' + $cs.Model)), @('No. de serie', $bios.SerialNumber), @('Windows', ($os.Caption + ' (build ' + $os.BuildNumber + ')')),
-        @('Procesador', $cpu), @('RAM', ([string][math]::Round($cs.TotalPhysicalMemory / 1GB, 1) + ' GB')), @('Grafica', $gpu),
-        @('BIOS', ($bios.SMBIOSBIOSVersion)), @('Usuario', $env:USERNAME))
-    foreach ($r in $rows) { & $add ('<tr><th style="width:260px">' + $r[0] + '</th><td>' + (Enc-Html ([string]$r[1])) + '</td></tr>') }
-    & $add '</table>'
-    & $add ('<p class="foot">Generado por ' + (Enc-Html $global:AppName) + ' v' + $global:AppVer + ' &middot; Creado por ' + (Enc-Html $global:AppAuthor) + ' &middot; Log detallado: ' + (Enc-Html $global:LogFile) + '</p></div></body></html>')
-
-    $path = Join-Path $global:LogDir ('Informe_' + $env:COMPUTERNAME + '_' + (Get-Date -Format 'yyyy-MM-dd_HH-mm') + '.html')
-    [IO.File]::WriteAllText($path, $h.ToString(), [Text.Encoding]::UTF8)
-    return $path
-}
 
 function Write-CheckList([array]$list) {
     foreach ($c in $list) {
@@ -1953,7 +1782,7 @@ function New-Report {
     Write-Log ('PUNTUACION FINAL: ' + $score + '/100 (' + $label + ')')
     foreach ($c in $global:Checks) { Write-Log ('[' + $c.Estado + '] [' + $c.Tipo + '] ' + $c.Categoria + ' / ' + $c.Elemento + ': ' + $c.Detalle) }
 
-    $path = Write-HtmlReport $score $label
+    $path = Publish-Report $score $label
     Write-Host ''
     Write-Host ('  Informe completo guardado en: ' + $path) -ForegroundColor Green
     Write-Log ('Informe HTML: ' + $path)
@@ -2209,7 +2038,12 @@ $global:BloatApps = @(
     @{ P = '*Netflix*';                                 N = 'Netflix' },
     @{ P = '*McAfee*';                                  N = 'McAfee (version de la Tienda)' },
     @{ P = '*HiddenCity*';                              N = 'Hidden City (juego)' },
-    @{ P = '*MarchofEmpires*';                          N = 'March of Empires (juego)' }
+    @{ P = '*MarchofEmpires*';                          N = 'March of Empires (juego)' },
+    @{ P = 'Microsoft.Copilot';                         N = 'Copilot (app)' },
+    @{ P = 'MicrosoftTeams';                            N = 'Teams personal (chat de Windows 11; el Teams de trabajo NO se toca)' },
+    @{ P = 'Microsoft.BingSearch';                      N = 'Busqueda de Bing' },
+    @{ P = 'Microsoft.PowerAutomateDesktop';            N = 'Power Automate' },
+    @{ P = 'Microsoft.Windows.DevHome';                 N = 'Dev Home (ya sin soporte)' }
 )
 
 function Get-InstalledBloat {
@@ -2570,17 +2404,8 @@ function T-DiskSpeed {
     $letter = $drv.Trim().TrimEnd('\').TrimEnd(':')
     if ($global:DryRun) { Write-Host ('  [SIM] Medir velocidad de la unidad ' + $letter + ':') -ForegroundColor DarkYellow; return }
     Write-Host '  Midiendo... tarda 1-2 minutos. No uses el equipo mientras tanto.'
-    $out = (& winsat.exe disk -drive $letter 2>&1 | Out-String)
-    $res = @{}
-    foreach ($m in [regex]::Matches($out, 'Disk\s+(Random|Sequential)\s+[\d\.,]+\s+(Read|Write)\s+([\d\.,]+)\s+MB/s')) {
-        $res[$m.Groups[1].Value + ' ' + $m.Groups[2].Value] = [double]::Parse($m.Groups[3].Value.Replace(',', '.'), [Globalization.CultureInfo]::InvariantCulture)
-    }
-    if ($res.Count -eq 0) {
-        Write-Host '  No se pudo medir. Mensaje de Windows:' -ForegroundColor Red
-        Write-Host $out
-        Write-Log ('winsat sin resultados: ' + $out)
-        return
-    }
+    $res = Measure-DiskWinsat $letter
+    if (-not $res) { Write-Host '  No se pudo medir el disco (el detalle quedo en el log, opcion 40).' -ForegroundColor Red; return }
     $label = @{
         'Sequential Read'  = 'Lectura de archivos grandes'
         'Sequential Write' = 'Escritura de archivos grandes'
@@ -3115,7 +2940,7 @@ function T-ProductKey {
         Write-Host '  No hay clave guardada en la BIOS (normal en Windows 7 y en equipos armados).' -ForegroundColor Gray
         Write-Host '    Busca la etiqueta de licencia (COA) pegada al equipo o al cargador.' -ForegroundColor DarkGray
     }
-    $lic = @(Get-CimInstance SoftwareLicensingProduct -Filter "PartialProductKey IS NOT NULL AND Name LIKE 'Windows%'" -ErrorAction SilentlyContinue)
+    $lic = @(Get-CimInstance SoftwareLicensingProduct -Filter "ApplicationID='55c92734-d682-4d71-983e-d6ec3f16059f' AND PartialProductKey IS NOT NULL" -ErrorAction SilentlyContinue)
     $inst = Get-InstalledProductKey
     if ($inst) {
         $match = $false
@@ -5202,6 +5027,8 @@ function Get-Fix100Actions([array]$todo) {
         elseif ($e -eq 'Modo seguro') { & $add 'safe' 'Windows' 'Volver al inicio normal (quitar el modo seguro)' { Step 'Quitar el modo seguro' { bcdedit.exe /deletevalue '{current}' safeboot } } $true }
         elseif ($e -eq 'Control de cuentas (UAC)') { & $add 'uac' 'Seguridad' 'Activar el control de cuentas (UAC)' { Step 'Activar UAC' { Set-Reg 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System' 'EnableLUA' 1 } } $true }
         elseif ($e -eq 'Cuenta de invitado') { & $add 'guest' 'Seguridad' 'Desactivar la cuenta de invitado' { Step 'Desactivar la cuenta de invitado' { foreach ($w in @(Get-WmiObject Win32_UserAccount -Filter 'LocalAccount=True' | Where-Object { ([string]$_.SID).EndsWith('-501') })) { $w.Disabled = $true; [void]$w.Put() } } } $false }
+        elseif ($e -eq 'Escritorio remoto sin NLA') { & $add 'nla' 'Seguridad' 'Exigir autenticacion a nivel de red en Escritorio remoto' { Step 'Exigir autenticacion a nivel de red' { Set-Reg 'HKLM:\SYSTEM\CurrentControlSet\Control\Terminal Server\WinStations\RDP-Tcp' 'UserAuthentication' 1 } } $false }
+        elseif ($e -eq 'BitLocker suspendido') { & $add 'blresume' 'Seguridad' 'Reanudar la proteccion de BitLocker' { Step ('Reanudar BitLocker en ' + $env:SystemDrive) { manage-bde.exe -protectors -enable $env:SystemDrive } } $false }
         elseif ($e -like 'Espacio en*') { & $add 'space' 'Limpieza' 'Liberar espacio: papelera, cache de Windows Update y componentes viejos' { M1-Recycle; M1-WUCache; M3-Components } $false }
         elseif ($e -eq 'Drivers faltantes' -or $e -eq 'Dispositivos con error') { & $add 'drv' 'Drivers' 'Instalar drivers de Windows Update y volver a detectar el hardware' { Install-WUDriversAuto; Invoke-HardwareRescan } $true }
         elseif ($e -eq 'Imagen de Windows (DISM)' -or $e -eq 'Archivos del sistema (SFC)') { & $add 'dismsfc' 'Reparacion' 'Repetir DISM y SFC' { M3-DISM; M3-SFC } $true }
@@ -5336,7 +5163,7 @@ function Invoke-FixTo100([switch]$Resume) {
     $global:Results['RamDespues']   = (Get-RamStatus).Libre
     $global:Results['ScoreAntes']   = $st['ScoreAntes']
     $global:Results['PendAntes']    = $st['PendAntes']
-    $path = Write-HtmlReport $global:LastScore (Get-ScoreLabel $global:LastScore)
+    $path = Publish-Report $global:LastScore (Get-ScoreLabel $global:LastScore)
     Write-Log ('Dejar al 100% terminado: ' + $global:LastScore + '/100. Informe: ' + $path)
     Show-FinalSummary 'Dejar al 100% terminado'
     Write-Host ''
@@ -5527,6 +5354,2085 @@ function Show-Advanced {
 }
 
 # =====================================================================
+#   v1.3: FICHA TECNICA, SEGURIDAD AVANZADA, CONFIABILIDAD, ENERGIA,
+#         PRUEBAS DE RENDIMIENTO, HISTORIAL Y PRIVACIDAD
+#   Todo es compatible con PowerShell 2.0 (Windows 7): sin [ordered],
+#   sin ConvertTo-Json y sin operadores -in / -notin.
+# =====================================================================
+
+# ---------- Utilidades comunes ----------
+# Quita los textos de relleno que ponen algunos fabricantes ("To be filled by O.E.M.", "Default string"...)
+function Get-CleanStr($v) {
+    $s = ([string]$v).Trim()
+    if ($s -match '^(?i)(to be filled by o\.e\.m\.?|default string|system (product name|serial number|manufacturer|version|sku( number)?)|o\.e\.m\.?|oem|none|not specified|not applicable|not available|invalid|unknown|123456789|\d|0+|x+|f+(-f+)*)$') { return '' }
+    return $s
+}
+
+function Format-KB([double]$kb) {
+    if ($kb -ge 1024) { return ([string][math]::Round($kb / 1024, 1) + ' MB') }
+    return ([string][math]::Round($kb) + ' KB')
+}
+
+# Tamano comercial de un disco (como en la caja: 512 GB, 1 TB)
+function Format-DiskSize([double]$b) {
+    if ($b -ge 1e12) { return ([string][math]::Round($b / 1e12, 1) + ' TB') }
+    return ([string][math]::Round($b / 1e9) + ' GB')
+}
+
+function Format-LinkSpeed([double]$bps) {
+    if ($bps -ge 1e9) { return ([string][math]::Round($bps / 1e9, 1) + ' Gbps') }
+    return ([string][math]::Round($bps / 1e6) + ' Mbps')
+}
+
+function Format-Inv([double]$d, [string]$fmt = '0.#') { return $d.ToString($fmt, [Globalization.CultureInfo]::InvariantCulture) }
+
+# Carpeta para inventario y comparativas: junto al .bat si se ejecuta desde una USB (sirve para
+# juntar los datos de varios equipos), si no en la carpeta de informes del Escritorio.
+function Get-DataDir([string]$sub) {
+    $base = $global:LogDir
+    try {
+        if ($env:OPT_SELF) {
+            $di = New-Object IO.DriveInfo([IO.Path]::GetPathRoot($env:OPT_SELF))
+            if ([string]$di.DriveType -eq 'Removable') { $base = Split-Path -Path $env:OPT_SELF -Parent }
+        }
+    } catch {}
+    $d = Join-Path $base $sub
+    if (-not (Test-Path -LiteralPath $d)) { New-Item -ItemType Directory -Path $d -Force | Out-Null }
+    return $d
+}
+
+# ---------- JSON propio (PowerShell 2.0 no tiene ConvertTo-Json) ----------
+function ConvertTo-JsonStr([string]$s) {
+    $sb = New-Object System.Text.StringBuilder
+    [void]$sb.Append('"')
+    foreach ($ch in $s.ToCharArray()) {
+        $c = [int]$ch
+        if ($c -eq 34) { [void]$sb.Append('\"') }
+        elseif ($c -eq 92) { [void]$sb.Append('\\') }
+        elseif ($c -lt 32 -or $c -gt 126) { [void]$sb.Append(('\u{0:x4}' -f $c)) }
+        else { [void]$sb.Append($ch) }
+    }
+    [void]$sb.Append('"')
+    return $sb.ToString()
+}
+
+function ConvertTo-MGJson($o, [int]$depth = 0) {
+    if ($null -eq $o) { return 'null' }
+    if ($depth -gt 12) { return 'null' }
+    if ($o -is [string] -or $o -is [char]) { return (ConvertTo-JsonStr ([string]$o)) }
+    if ($o -is [bool]) { if ($o) { return 'true' } else { return 'false' } }
+    if ($o -is [datetime]) { return (ConvertTo-JsonStr $o.ToString('yyyy-MM-ddTHH:mm:ss')) }
+    if ($o -is [ValueType]) {
+        $inv = [Globalization.CultureInfo]::InvariantCulture
+        $txt = [string]::Format($inv, '{0}', $o)
+        $d = 0.0
+        if ([double]::TryParse($txt, [Globalization.NumberStyles]::Float, $inv, [ref]$d) -and -not [double]::IsNaN($d) -and -not [double]::IsInfinity($d)) { return $txt }
+        return (ConvertTo-JsonStr $txt)
+    }
+    $parts = New-Object System.Collections.ArrayList
+    if ($o -is [System.Collections.IDictionary]) {
+        foreach ($k in $o.Keys) { [void]$parts.Add((ConvertTo-JsonStr ([string]$k)) + ':' + (ConvertTo-MGJson $o[$k] ($depth + 1))) }
+        return '{' + (@($parts) -join ',') + '}'
+    }
+    if ($o -is [System.Collections.IEnumerable]) {
+        foreach ($i in $o) { [void]$parts.Add((ConvertTo-MGJson $i ($depth + 1))) }
+        return '[' + (@($parts) -join ',') + ']'
+    }
+    $props = @($o.PSObject.Properties | Where-Object { $_.MemberType -eq 'NoteProperty' })
+    if ($props.Count -gt 0) {
+        foreach ($p in $props) { [void]$parts.Add((ConvertTo-JsonStr $p.Name) + ':' + (ConvertTo-MGJson $p.Value ($depth + 1))) }
+        return '{' + (@($parts) -join ',') + '}'
+    }
+    return (ConvertTo-JsonStr ([string]$o))
+}
+
+# =====================================================================
+#   FICHA TECNICA COMPLETA (marca, modelo y caracteristicas de cada pieza)
+# =====================================================================
+function New-InvSection([string]$id, [string]$title) {
+    return (New-Object PSObject -Property @{ Id = $id; T = $title; Rows = (New-Object System.Collections.ArrayList); Tables = (New-Object System.Collections.ArrayList) })
+}
+function Add-InvRow($sec, [string]$k, $v) {
+    $s = ([string]$v).Trim()
+    if ($s) { [void]$sec.Rows.Add(@($k, $s)) }
+}
+function Add-InvTable($sec, [string]$title, [string[]]$cols, $rows) {
+    $r = @($rows)
+    if ($r.Count -gt 0) { [void]$sec.Tables.Add((New-Object PSObject -Property @{ T = $title; Cols = $cols; Data = $r })) }
+}
+function Get-InvValue($inv, [string]$sec, [string]$key) {
+    foreach ($s in @($inv)) { if ($s.Id -eq $sec) { foreach ($r in $s.Rows) { if ($r[0] -eq $key) { return $r[1] } } } }
+    return ''
+}
+# Columnas que tienen algun dato (para no mostrar columnas vacias)
+function Get-UsedCols($tb) {
+    $used = @()
+    for ($i = 0; $i -lt $tb.Cols.Count; $i++) {
+        foreach ($row in $tb.Data) { if ([string]$row[$i]) { $used += $i; break } }
+    }
+    return $used
+}
+
+function Get-RamTypeName($m) {
+    $t = 0
+    try { $t = [int]$m.SMBIOSMemoryType } catch {}
+    if (-not $t) { try { $t = [int]$m.MemoryType } catch {} }
+    switch ($t) { 20 { return 'DDR' } 21 { return 'DDR2' } 22 { return 'DDR2' } 24 { return 'DDR3' } 26 { return 'DDR4' } 27 { return 'LPDDR' } 28 { return 'LPDDR2' } 29 { return 'LPDDR3' } 30 { return 'LPDDR4' } 34 { return 'DDR5' } 35 { return 'LPDDR5' } }
+    return ''
+}
+
+# Los modulos de RAM suelen traer el fabricante como codigo JEDEC: se traduce a la marca
+function Get-RamVendor([string]$v) {
+    $s = (Get-CleanStr $v)
+    $map = @(@('80CE|CE00|^CE$', 'Samsung'), @('80AD|AD00|^AD$', 'SK hynix'), @('802C|2C00|^2C$', 'Micron'), @('859B|9B05|^9B$', 'Crucial'),
+             @('0198|9801|^98$', 'Kingston'), @('029E|9E02', 'Corsair'), @('04CD|CD04', 'G.Skill'), @('04CB|CB04', 'ADATA'), @('0443|4304', 'Ramaxel'),
+             @('8551|5185', 'Qimonda'), @('830B|0B83', 'Nanya'), @('014F|4F01', 'Transcend'), @('02FE|FE02', 'Elpida'), @('0215|1502', 'Patriot'))
+    foreach ($m in $map) { if ($s -match ('(?i)' + $m[0])) { return $m[1] } }
+    return $s
+}
+
+function Get-ChassisName {
+    $types = @()
+    try { $types = @(@(Get-CimInstance Win32_SystemEnclosure)[0].ChassisTypes) } catch {}
+    foreach ($t in $types) {
+        $n = [int]$t
+        if (@(8, 9, 10, 14, 31, 32) -contains $n) { return 'Laptop' }
+        if ($n -eq 30) { return 'Tablet' }
+        if ($n -eq 13) { return 'Todo en uno' }
+        if (@(35, 36) -contains $n) { return 'Mini PC' }
+        if (@(17, 23, 28) -contains $n) { return 'Servidor' }
+        if (@(3, 4, 5, 6, 7, 15, 16, 24) -contains $n) { return 'Escritorio' }
+    }
+    if (@(Get-CimInstance Win32_Battery -ErrorAction SilentlyContinue).Count -gt 0) { return 'Laptop' }
+    return 'No se pudo saber'
+}
+
+# Memoria real de cada tarjeta grafica (Win32_VideoController se queda en 4 GB como maximo)
+function Get-GpuMemoryMap {
+    $map = @{}
+    $base = 'HKLM:\SYSTEM\CurrentControlSet\Control\Class\{4d36e968-e325-11ce-bfc1-08002be10318}'
+    foreach ($k in @(Get-ChildItem -Path $base -ErrorAction SilentlyContinue)) {
+        if ($k.PSChildName -notmatch '^\d{4}$') { continue }
+        $p = Get-ItemProperty -Path $k.PSPath -ErrorAction SilentlyContinue
+        if (-not $p -or -not $p.DriverDesc) { continue }
+        $mem = 0
+        try { $q = $p.'HardwareInformation.qwMemorySize'; if ($q) { $mem = [double]$q } } catch {}
+        if (-not $mem) {
+            try {
+                $q = $p.'HardwareInformation.MemorySize'
+                if ($q -is [byte[]]) { $mem = [double][BitConverter]::ToUInt32($q, 0) } elseif ($q) { $mem = [double]$q }
+            } catch {}
+        }
+        if ($mem -gt 0) { $map[[string]$p.DriverDesc] = $mem }
+    }
+    return $map
+}
+
+function ConvertFrom-WmiChars($arr) {
+    if (-not $arr) { return '' }
+    return ((@($arr) | Where-Object { $_ -ne 0 } | ForEach-Object { [string][char][int]$_ }) -join '').Trim()
+}
+
+$global:PnpVendors = @{ SAM = 'Samsung'; SEC = 'Samsung'; SDC = 'Samsung'; DEL = 'Dell'; GSM = 'LG'; LGD = 'LG Display'; ACR = 'Acer'; ACI = 'ASUS'; AUS = 'ASUS'
+    HWP = 'HP'; HPN = 'HP'; LEN = 'Lenovo'; AOC = 'AOC'; BNQ = 'BenQ'; PHL = 'Philips'; VSC = 'ViewSonic'; BOE = 'BOE'; AUO = 'AU Optronics'; CMN = 'Innolux'
+    SHP = 'Sharp'; IVM = 'iiyama'; MSI = 'MSI'; SNY = 'Sony'; APP = 'Apple'; GBT = 'Gigabyte'; HKC = 'HKC'; XMI = 'Xiaomi'; HSD = 'HannStar'; NEC = 'NEC'
+    ENC = 'EIZO'; MEI = 'Panasonic'; TOS = 'Toshiba'; IVO = 'InfoVision'; HIQ = 'Hyundai'; KTC = 'KTC'; MAX = 'Maxdata'; QDS = 'Quanta'; HWV = 'Huawei'; TCL = 'TCL' }
+
+function Get-MonitorRows {
+    $rows = New-Object System.Collections.ArrayList
+    $ids = @(); try { $ids = @(Get-WmiObject -Namespace root\wmi -Class WmiMonitorID -ErrorAction Stop) } catch {}
+    $par = @{}; try { foreach ($p in @(Get-WmiObject -Namespace root\wmi -Class WmiMonitorBasicDisplayParams -ErrorAction Stop)) { $par[[string]$p.InstanceName] = $p } } catch {}
+    $con = @{}; try { foreach ($p in @(Get-WmiObject -Namespace root\wmi -Class WmiMonitorConnectionParams -ErrorAction Stop)) { $con[[string]$p.InstanceName] = [int64]$p.VideoOutputTechnology } } catch {}
+    foreach ($m in $ids) {
+        $code = ConvertFrom-WmiChars $m.ManufacturerName
+        $mk = $code; if ($code -and $global:PnpVendors.ContainsKey($code)) { $mk = $global:PnpVendors[$code] }
+        $name = ConvertFrom-WmiChars $m.UserFriendlyName
+        $serial = Get-CleanStr (ConvertFrom-WmiChars $m.SerialNumberID)
+        $size = ''
+        $bp = $par[[string]$m.InstanceName]
+        if ($bp -and [double]$bp.MaxHorizontalImageSize -gt 0) {
+            $diag = [math]::Sqrt([math]::Pow([double]$bp.MaxHorizontalImageSize, 2) + [math]::Pow([double]$bp.MaxVerticalImageSize, 2)) / 2.54
+            $size = ([string][math]::Round($diag, 1)) + ' pulgadas'
+        }
+        $how = ''
+        if ($con.ContainsKey([string]$m.InstanceName)) {
+            switch ($con[[string]$m.InstanceName]) {
+                0 { $how = 'VGA' } 4 { $how = 'DVI' } 5 { $how = 'HDMI' } 6 { $how = 'Integrada (LVDS)' } 10 { $how = 'DisplayPort' }
+                11 { $how = 'Integrada (eDP)' } 15 { $how = 'Inalambrica' } 2147483648 { $how = 'Integrada' }
+            }
+        }
+        $year = ''; if ([int]$m.YearOfManufacture -gt 1990) { $year = [string]$m.YearOfManufacture }
+        [void]$rows.Add(@($mk, $name, $size, $how, $year, $serial))
+    }
+    return $rows
+}
+
+# WiFi conectado ahora (netsh en ingles o espanol)
+function Get-WifiNow {
+    $r = @{}
+    foreach ($l in @(netsh.exe wlan show interfaces 2>$null)) {
+        $s = [string]$l
+        if ($s -match '^\s*SSID\s*:\s*(.+)$') { $r['SSID'] = $matches[1].Trim() }
+        elseif ($s -match '(?i)^\s*(Signal|Se.{1,2}al)\s*:\s*(\d+)\s*%') { $r['Senal'] = [int]$matches[2] }
+        elseif ($s -match '(?i)^\s*(Radio type|Tipo de radio)\s*:\s*(.+)$') { $r['Radio'] = $matches[2].Trim() }
+        elseif ($s -match '(?i)^\s*(Band|Banda)\s*:\s*(.+)$') { $r['Banda'] = $matches[2].Trim() }
+        elseif ($s -match '(?i)^\s*(Channel|Canal)\s*:\s*(\d+)') { $r['Canal'] = $matches[2] }
+        elseif ($s -match '(?i)^\s*(Receive rate|Velocidad de recepci.{1,2}n)\s*\(Mbps\)\s*:\s*([\d\.,]+)') { $r['Vel'] = $matches[2] }
+    }
+    return $r
+}
+
+function Get-WindowsLicenseInfo {
+    if ($global:LicCache) { return $global:LicCache }
+    $txt = ''
+    try {
+        $l = @(Get-CimInstance SoftwareLicensingProduct -Filter "ApplicationID='55c92734-d682-4d71-983e-d6ec3f16059f' AND PartialProductKey IS NOT NULL" -ErrorAction Stop)
+        if ($l.Count -eq 0) { $txt = 'Sin clave instalada' }
+        else {
+            $p = $l[0]; foreach ($x in $l) { if ([int]$x.LicenseStatus -eq 1) { $p = $x } }
+            $st = 'No activado'; if ([int]$p.LicenseStatus -eq 1) { $st = 'Activado' }
+            $d = [string]$p.Description; $ch = ''
+            if ($d -match '(?i)OEM') { $ch = 'OEM (venia con el equipo)' } elseif ($d -match '(?i)RETAIL') { $ch = 'Retail (licencia comprada)' }
+            elseif ($d -match '(?i)VOLUME_KMS') { $ch = 'Volumen KMS (empresa)' } elseif ($d -match '(?i)VOLUME_MAK') { $ch = 'Volumen MAK (empresa)' }
+            $txt = $st; if ($ch) { $txt += ', ' + $ch }
+            $txt += ', clave terminada en ' + $p.PartialProductKey
+        }
+    } catch {}
+    $global:LicCache = $txt
+    return $txt
+}
+
+function Get-DefaultBrowser {
+    try {
+        $id = [string](Get-ItemProperty 'HKCU:\Software\Microsoft\Windows\Shell\Associations\UrlAssociations\https\UserChoice' -ErrorAction Stop).ProgId
+        if ($id -match '(?i)chrome') { return 'Google Chrome' }
+        if ($id -match '(?i)firefox') { return 'Mozilla Firefox' }
+        if ($id -match '(?i)msedge|appx') { return 'Microsoft Edge' }
+        if ($id -match '(?i)opera') { return 'Opera' }
+        if ($id -match '(?i)brave') { return 'Brave' }
+        return $id
+    } catch { return '' }
+}
+
+function Get-HardwareInventory {
+    Write-Host '  Leyendo marca, modelo y caracteristicas de cada pieza del equipo...'
+    $secs = New-Object System.Collections.ArrayList
+    $cs   = Get-CimInstance Win32_ComputerSystem
+    $os   = Get-CimInstance Win32_OperatingSystem
+    $bios = Get-CimInstance Win32_BIOS
+    $bb   = @(Get-CimInstance Win32_BaseBoard)[0]
+    $csp  = $null; try { $csp = @(Get-CimInstance Win32_ComputerSystemProduct)[0] } catch {}
+    $cv   = Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion' -ErrorAction SilentlyContinue
+
+    # ---------- Equipo ----------
+    $mfr = Get-CleanStr $cs.Manufacturer; $model = Get-CleanStr $cs.Model
+    if (-not $mfr -or -not $model) { $mfr = Get-CleanStr $bb.Manufacturer; $model = Get-CleanStr $bb.Product }
+    if ($mfr -match '(?i)lenovo' -and $csp -and (Get-CleanStr $csp.Version)) { $model = (Get-CleanStr $csp.Version) + ' (' + $model + ')' }
+    $s = New-InvSection 'equipo' 'Equipo'
+    Add-InvRow $s 'Fabricante' $mfr
+    Add-InvRow $s 'Modelo' $model
+    Add-InvRow $s 'Tipo' (Get-ChassisName)
+    Add-InvRow $s 'Numero de serie' (Get-CleanStr $bios.SerialNumber)
+    Add-InvRow $s 'SKU' (Get-CleanStr $cs.SystemSKUNumber)
+    if ($csp) { Add-InvRow $s 'UUID' (Get-CleanStr $csp.UUID) }
+    Add-InvRow $s 'Nombre del equipo' $env:COMPUTERNAME
+    if ($cs.PartOfDomain) { Add-InvRow $s 'Dominio' $cs.Domain } else { Add-InvRow $s 'Grupo de trabajo' $cs.Workgroup }
+    Add-InvRow $s 'Usuario' ($env:USERDOMAIN + '\' + $env:USERNAME)
+    [void]$secs.Add($s)
+
+    # ---------- Windows ----------
+    $s = New-InvSection 'windows' 'Windows'
+    $ver = [string]$cv.DisplayVersion; if (-not $ver) { $ver = [string]$cv.ReleaseId }; if (-not $ver) { $ver = [string]$os.CSDVersion }
+    $ubr = ''; if ($cv.UBR) { $ubr = '.' + $cv.UBR }
+    Add-InvRow $s 'Edicion' $os.Caption
+    Add-InvRow $s 'Version' (($ver + ' (compilacion ' + $os.BuildNumber + $ubr + ')').Trim())
+    Add-InvRow $s 'Arquitectura' $os.OSArchitecture
+    if ($os.InstallDate -is [datetime]) { Add-InvRow $s 'Instalado el' $os.InstallDate.ToString('dd/MM/yyyy') }
+    if ($os.LastBootUpTime -is [datetime]) {
+        $up = (Get-Date) - $os.LastBootUpTime
+        Add-InvRow $s 'Encendido desde' ($os.LastBootUpTime.ToString('dd/MM/yyyy HH:mm') + ' (' + $up.Days + ' dias ' + $up.Hours + ' h)')
+    }
+    try { Add-InvRow $s 'Idioma' ([Globalization.CultureInfo]::GetCultureInfo([int]$os.OSLanguage).DisplayName) } catch {}
+    Add-InvRow $s 'Licencia' (Get-WindowsLicenseInfo)
+    $av = @(); try { $av = @(Get-CimInstance -Namespace root\SecurityCenter2 -ClassName AntiVirusProduct -ErrorAction Stop | ForEach-Object { [string]$_.displayName } | Select-Object -Unique) } catch {}
+    Add-InvRow $s 'Antivirus' ($av -join ', ')
+    Add-InvRow $s 'Navegador predeterminado' (Get-DefaultBrowser)
+    try { Add-InvRow $s 'Programas instalados' @(Get-InstalledPrograms).Count } catch {}
+    Add-InvRow $s 'PowerShell' $PSVersionTable.PSVersion.ToString()
+    [void]$secs.Add($s)
+
+    # ---------- Placa base y firmware ----------
+    $s = New-InvSection 'placa' 'Placa base y firmware'
+    Add-InvRow $s 'Placa base' (((Get-CleanStr $bb.Manufacturer) + ' ' + (Get-CleanStr $bb.Product)).Trim())
+    Add-InvRow $s 'Version de la placa' (Get-CleanStr $bb.Version)
+    Add-InvRow $s 'Serie de la placa' (Get-CleanStr $bb.SerialNumber)
+    $rel = ''; if ($bios.ReleaseDate -is [datetime]) { $rel = ' del ' + $bios.ReleaseDate.ToString('dd/MM/yyyy') }
+    Add-InvRow $s 'BIOS' ((([string]$bios.Manufacturer).Trim() + ' ' + $bios.SMBIOSBIOSVersion + $rel).Trim())
+    $fw = 'Legacy'; try { $fw = Get-FirmwareType } catch {}
+    Add-InvRow $s 'Tipo de arranque' $fw
+    if ($fw -eq 'UEFI') {
+        $sb = 'No se pudo leer'
+        try { if (Confirm-SecureBootUEFI -ErrorAction Stop) { $sb = 'Activado' } else { $sb = 'Desactivado' } } catch {}
+        Add-InvRow $s 'Arranque seguro' $sb
+    }
+    $tpm = 'No detectado'
+    try {
+        $t = @(Get-CimInstance -Namespace 'root\cimv2\Security\MicrosoftTpm' -ClassName Win32_Tpm -ErrorAction Stop)[0]
+        if ($t) { $tpm = 'Version ' + ([string]$t.SpecVersion).Split(',')[0].Trim(); if ($t.ManufacturerIdTxt) { $tpm += ' (' + ([string]$t.ManufacturerIdTxt).Trim() + ')' } }
+    } catch {}
+    Add-InvRow $s 'TPM' $tpm
+    try {
+        $dg = @(Get-CimInstance -Namespace 'root\Microsoft\Windows\DeviceGuard' -ClassName Win32_DeviceGuard -ErrorAction Stop)[0]
+        if ($dg) { $hv = 'Desactivada'; if (@($dg.SecurityServicesRunning) -contains 2) { $hv = 'Activada' }; Add-InvRow $s 'Integridad de memoria' $hv }
+    } catch {}
+    [void]$secs.Add($s)
+
+    # ---------- Procesador ----------
+    $s = New-InvSection 'cpu' 'Procesador'
+    $cpus = @(Get-CimInstance Win32_Processor)
+    $c = $cpus[0]
+    Add-InvRow $s 'Modelo' ((([string]$c.Name) -replace '\s+', ' ').Trim())
+    Add-InvRow $s 'Fabricante' $c.Manufacturer
+    $cores = 0; $thr = 0; foreach ($x in $cpus) { $cores += [int]$x.NumberOfCores; $thr += [int]$x.NumberOfLogicalProcessors }
+    $sock = ''; if ($cpus.Count -gt 1) { $sock = ' en ' + $cpus.Count + ' procesadores' }
+    Add-InvRow $s 'Nucleos e hilos' ([string]$cores + ' nucleos, ' + $thr + ' hilos' + $sock)
+    if ($c.MaxClockSpeed) { Add-InvRow $s 'Velocidad base' ((Format-Inv ($c.MaxClockSpeed / 1000.0) '0.00') + ' GHz') }
+    $cache = @()
+    if ($c.L2CacheSize) { $cache += ('L2 ' + (Format-KB $c.L2CacheSize)) }
+    if ($c.L3CacheSize) { $cache += ('L3 ' + (Format-KB $c.L3CacheSize)) }
+    Add-InvRow $s 'Memoria cache' ($cache -join ', ')
+    Add-InvRow $s 'Zocalo' (Get-CleanStr $c.SocketDesignation)
+    $arch = ''
+    switch ([int]$c.Architecture) { 0 { $arch = 'x86 (32 bits)' } 9 { $arch = 'x64 (64 bits)' } 12 { $arch = 'ARM64' } 5 { $arch = 'ARM' } }
+    Add-InvRow $s 'Arquitectura' $arch
+    if ($cs.HypervisorPresent) { Add-InvRow $s 'Virtualizacion' 'Activada (hay un hipervisor en uso)' }
+    elseif ($null -ne $c.VirtualizationFirmwareEnabled) { $vt = 'Desactivada en la BIOS'; if ($c.VirtualizationFirmwareEnabled) { $vt = 'Activada' }; Add-InvRow $s 'Virtualizacion' $vt }
+    if ($null -ne $c.LoadPercentage) { Add-InvRow $s 'Uso en este momento' ([string]$c.LoadPercentage + ' %') }
+    Add-InvRow $s 'Identificador' $c.Caption
+    [void]$secs.Add($s)
+
+    # ---------- Memoria RAM ----------
+    $s = New-InvSection 'ram' 'Memoria RAM'
+    $mods = @(Get-CimInstance Win32_PhysicalMemory)
+    $slots = 0; $maxKB = 0
+    foreach ($a in @(Get-CimInstance Win32_PhysicalMemoryArray)) {
+        $slots += [int]$a.MemoryDevices
+        $mk = 0; try { $mk = [double]$a.MaxCapacityEx } catch {}; if (-not $mk) { $mk = [double]$a.MaxCapacity }
+        $maxKB += $mk
+    }
+    $inst = 0; foreach ($m in $mods) { $inst += [double]$m.Capacity }
+    $types = @($mods | ForEach-Object { Get-RamTypeName $_ } | Where-Object { $_ } | Select-Object -Unique)
+    $speeds = @($mods | ForEach-Object { $sp = 0; try { $sp = [int]$_.ConfiguredClockSpeed } catch {}; if (-not $sp) { $sp = [int]$_.Speed }; $sp } | Where-Object { $_ -gt 0 } | Select-Object -Unique)
+    Add-InvRow $s 'Instalada' ([string][math]::Round($inst / 1GB) + ' GB (' + (Format-Inv ([double]$cs.TotalPhysicalMemory / 1GB)) + ' GB utilizables)')
+    Add-InvRow $s 'Tipo' ($types -join ', ')
+    Add-InvRow $s 'Velocidad' ((@($speeds | ForEach-Object { [string]$_ + ' MHz' })) -join ', ')
+    if ($slots -gt 0) {
+        $free = $slots - $mods.Count; $ft = ''; if ($free -gt 0) { $ft = ' (' + $free + ' libre(s) para ampliar)' }
+        Add-InvRow $s 'Ranuras' ([string]$mods.Count + ' ocupada(s) de ' + $slots + $ft)
+    }
+    if ($maxKB -ge 2097152) { Add-InvRow $s 'Maximo que admite la placa' ([string][math]::Round($maxKB / 1MB) + ' GB') }
+    if ([double]$os.TotalVisibleMemorySize -gt 0) { Add-InvRow $s 'En uso ahora' ([string][math]::Round(100 - ([double]$os.FreePhysicalMemory * 100 / [double]$os.TotalVisibleMemorySize)) + ' %') }
+    $t = New-Object System.Collections.ArrayList
+    foreach ($m in $mods) {
+        $sp = 0; try { $sp = [int]$m.ConfiguredClockSpeed } catch {}; if (-not $sp) { $sp = [int]$m.Speed }
+        $ff = ''; switch ([int]$m.FormFactor) { 8 { $ff = 'DIMM' } 12 { $ff = 'SO-DIMM' } }
+        $spt = ''; if ($sp) { $spt = [string]$sp + ' MHz' }
+        [void]$t.Add(@(([string]$m.DeviceLocator).Trim(), ([string][math]::Round([double]$m.Capacity / 1GB) + ' GB'), (((Get-RamTypeName $m) + ' ' + $ff).Trim()), $spt, (Get-RamVendor $m.Manufacturer), (Get-CleanStr $m.PartNumber), (Get-CleanStr $m.SerialNumber)))
+    }
+    Add-InvTable $s 'Modulos instalados' @('Ranura', 'Capacidad', 'Tipo', 'Velocidad', 'Marca', 'Numero de parte', 'Serie') $t
+    [void]$secs.Add($s)
+
+    # ---------- Almacenamiento ----------
+    $s = New-InvSection 'discos' 'Almacenamiento'
+    $t = New-Object System.Collections.ArrayList
+    $pd = @(); if (Test-Cmd 'Get-PhysicalDisk') { $pd = @(Get-PhysicalDisk -ErrorAction SilentlyContinue | Sort-Object { [int]$_.DeviceId }) }
+    foreach ($d in $pd) {
+        $type = [string]$d.MediaType
+        if ($type -ne 'HDD' -and $type -ne 'SSD') { if ([string]$d.BusType -eq 'NVMe' -or $d.SpindleSpeed -eq 0) { $type = 'SSD' } else { $type = '' } }
+        if ([string]$d.BusType -eq 'NVMe') { $type = 'SSD NVMe' }
+        $temp = ''; $wear = ''; $hrs = ''
+        try {
+            $rc = $d | Get-StorageReliabilityCounter -ErrorAction Stop
+            if ($rc.Temperature) { $temp = [string]$rc.Temperature + ' C' }
+            if ($null -ne $rc.Wear) { $wear = [string]$rc.Wear + ' % usado' }
+            if ($rc.PowerOnHours) { $hrs = ('{0:N0} h' -f $rc.PowerOnHours) }
+        } catch {}
+        $health = [string]$d.HealthStatus
+        if ($health -eq 'Healthy') { $health = 'Saludable' } elseif ($health -eq 'Warning') { $health = 'Advertencia' } elseif ($health -eq 'Unhealthy') { $health = 'Fallando' }
+        [void]$t.Add(@(([string]$d.FriendlyName).Trim(), $type, [string]$d.BusType, (Format-DiskSize ([double]$d.Size)), $health, $temp, $wear, $hrs, (Get-CleanStr $d.FirmwareVersion), (Get-CleanStr $d.SerialNumber)))
+    }
+    if ($pd.Count -eq 0) {
+        foreach ($d in @(Get-CimInstance Win32_DiskDrive)) {
+            $health = 'Saludable'; if ([string]$d.Status -ne 'OK') { $health = 'Fallando (' + $d.Status + ')' }
+            [void]$t.Add(@(([string]$d.Model).Trim(), '', [string]$d.InterfaceType, (Format-DiskSize ([double]$d.Size)), $health, '', '', '', (Get-CleanStr $d.FirmwareRevision), (Get-CleanStr $d.SerialNumber)))
+        }
+    }
+    Add-InvTable $s 'Discos' @('Disco', 'Tipo', 'Conexion', 'Tamano', 'Salud', 'Temperatura', 'Desgaste', 'Horas encendido', 'Firmware', 'Serie') $t
+    $bl = @{}
+    try { foreach ($v in @(Get-WmiObject -Namespace 'root\cimv2\Security\MicrosoftVolumeEncryption' -Class Win32_EncryptableVolume -ErrorAction Stop)) { if ($v.DriveLetter) { $bl[[string]$v.DriveLetter] = [int]$v.ProtectionStatus } } } catch {}
+    $t = New-Object System.Collections.ArrayList
+    foreach ($v in @(Get-CimInstance Win32_LogicalDisk -Filter 'DriveType=3')) {
+        $pct = 0; if ([double]$v.Size -gt 0) { $pct = [math]::Round([double]$v.FreeSpace * 100 / [double]$v.Size) }
+        $enc = ''
+        if ($bl.ContainsKey([string]$v.DeviceID)) { switch ($bl[[string]$v.DeviceID]) { 0 { $enc = 'Sin proteger' } 1 { $enc = 'Cifrada' } 2 { $enc = 'Bloqueada' } } }
+        [void]$t.Add(@([string]$v.DeviceID, (Get-CleanStr $v.VolumeName), [string]$v.FileSystem, (Format-Size ([double]$v.Size)), (Format-Size ([double]$v.FreeSpace)), ([string]$pct + ' %'), $enc))
+    }
+    Add-InvTable $s 'Unidades' @('Unidad', 'Nombre', 'Formato', 'Tamano', 'Libre', 'Libre (%)', 'BitLocker') $t
+    [void]$secs.Add($s)
+
+    # ---------- Graficos y pantallas ----------
+    $s = New-InvSection 'video' 'Graficos y pantallas'
+    $vram = Get-GpuMemoryMap
+    $t = New-Object System.Collections.ArrayList
+    foreach ($g in @(Get-CimInstance Win32_VideoController)) {
+        $mem = 0
+        if ($vram.ContainsKey([string]$g.Name)) { $mem = $vram[[string]$g.Name] } elseif ($g.AdapterRAM) { $mem = [double]$g.AdapterRAM }
+        $memTxt = ''; if ($mem -gt 0) { $memTxt = [string][math]::Round($mem / 1GB, 1) + ' GB' }
+        $res = ''; if ($g.CurrentHorizontalResolution) { $res = [string]$g.CurrentHorizontalResolution + ' x ' + $g.CurrentVerticalResolution + ' a ' + $g.CurrentRefreshRate + ' Hz' }
+        $dd = ''; if ($g.DriverDate -is [datetime]) { $dd = $g.DriverDate.ToString('dd/MM/yyyy') }
+        [void]$t.Add(@([string]$g.Name, (Get-CleanStr $g.AdapterCompatibility), $memTxt, $res, [string]$g.DriverVersion, $dd))
+    }
+    Add-InvTable $s 'Tarjetas graficas' @('Tarjeta', 'Fabricante', 'Memoria de video', 'Resolucion actual', 'Driver', 'Fecha del driver') $t
+    Add-InvTable $s 'Pantallas' @('Marca', 'Modelo', 'Tamano', 'Conexion', 'Fabricada en', 'Serie') (Get-MonitorRows)
+    [void]$secs.Add($s)
+
+    # ---------- Red ----------
+    $s = New-InvSection 'red' 'Red'
+    $cfg = @{}; foreach ($c2 in @(Get-CimInstance Win32_NetworkAdapterConfiguration -Filter 'IPEnabled=True')) { $cfg[[string]$c2.Index] = $c2 }
+    $t = New-Object System.Collections.ArrayList
+    foreach ($a in @(Get-CimInstance Win32_NetworkAdapter | Where-Object { $_.PhysicalAdapter -and $_.MACAddress -and [string]$_.PNPDeviceID -notmatch '^(ROOT|SW|BTH)\\' })) {
+        $c2 = $cfg[[string]$a.Index]
+        $ip = ''; $gw = ''; $dns = ''; $dhcp = ''
+        if ($c2) {
+            $ip = (@($c2.IPAddress) | Where-Object { $_ -match '^\d+\.' }) -join ', '
+            $gw = (@($c2.DefaultIPGateway) | Where-Object { $_ -match '^\d+\.' }) -join ', '
+            $dns = (@($c2.DNSServerSearchOrder) | Where-Object { $_ }) -join ', '
+            if ($c2.DHCPEnabled) { $dhcp = 'Automatica' } else { $dhcp = 'Fija' }
+        }
+        $st = 'Desconectado'; $sp = ''
+        if ([int]$a.NetConnectionStatus -eq 2) { $st = 'Conectado'; if ($a.Speed) { $sp = Format-LinkSpeed ([double]$a.Speed) } }
+        [void]$t.Add(@([string]$a.NetConnectionID, [string]$a.Name, $st, $sp, [string]$a.MACAddress, $ip, $dhcp, $gw, $dns))
+    }
+    Add-InvTable $s 'Adaptadores de red' @('Conexion', 'Adaptador', 'Estado', 'Velocidad', 'MAC', 'IP', 'Tipo de IP', 'Puerta de enlace', 'DNS') $t
+    $w = Get-WifiNow
+    if ($w['SSID']) {
+        Add-InvRow $s 'WiFi conectado a' $w['SSID']
+        if ($w.ContainsKey('Senal')) { $q = 'buena'; if ($w['Senal'] -lt 70) { $q = 'regular' }; if ($w['Senal'] -lt 45) { $q = 'debil' }; Add-InvRow $s 'Senal WiFi' ([string]$w['Senal'] + ' % (' + $q + ')') }
+        $band = @(); if ($w['Radio']) { $band += $w['Radio'] }; if ($w['Banda']) { $band += $w['Banda'] }; if ($w['Canal']) { $band += ('canal ' + $w['Canal']) }
+        Add-InvRow $s 'Tipo de WiFi' ($band -join ', ')
+        if ($w['Vel']) { Add-InvRow $s 'Velocidad del enlace WiFi' ($w['Vel'] + ' Mbps') }
+    }
+    [void]$secs.Add($s)
+
+    # ---------- Bateria ----------
+    $bat = @(Get-CimInstance Win32_Battery -ErrorAction SilentlyContinue)
+    if ($bat.Count -gt 0) {
+        $s = New-InvSection 'bateria' 'Bateria'
+        $b0 = $bat[0]
+        $chem = ''; switch ([int]$b0.Chemistry) { 3 { $chem = 'Plomo-acido' } 4 { $chem = 'Niquel-cadmio' } 5 { $chem = 'Niquel-metal hidruro' } 6 { $chem = 'Ion de litio' } 8 { $chem = 'Polimero de litio' } }
+        Add-InvRow $s 'Nombre' (Get-CleanStr $b0.Name)
+        Add-InvRow $s 'Quimica' $chem
+        if ($null -ne $b0.EstimatedChargeRemaining) { Add-InvRow $s 'Carga actual' ([string]$b0.EstimatedChargeRemaining + ' %') }
+        try {
+            $st = @(Get-WmiObject -Namespace root\wmi -Class BatteryStaticData -ErrorAction Stop)[0]
+            $fc = @(Get-WmiObject -Namespace root\wmi -Class BatteryFullChargedCapacity -ErrorAction Stop)[0]
+            Add-InvRow $s 'Fabricante' (Get-CleanStr $st.ManufactureName)
+            if ([double]$st.DesignedCapacity -gt 0) {
+                Add-InvRow $s 'Capacidad de fabrica' ('{0:N0} mWh' -f [double]$st.DesignedCapacity)
+                Add-InvRow $s 'Capacidad actual' ('{0:N0} mWh ({1} % de la original)' -f [double]$fc.FullChargedCapacity, [math]::Round([double]$fc.FullChargedCapacity * 100 / [double]$st.DesignedCapacity))
+            }
+        } catch {}
+        try { $cc = @(Get-WmiObject -Namespace root\wmi -Class BatteryCycleCount -ErrorAction Stop)[0]; if ([int]$cc.CycleCount -gt 0) { Add-InvRow $s 'Ciclos de carga' $cc.CycleCount } } catch {}
+        [void]$secs.Add($s)
+    }
+
+    # ---------- Audio, camara y perifericos ----------
+    $s = New-InvSection 'perifericos' 'Audio, camara y perifericos'
+    Add-InvRow $s 'Audio' ((@(Get-CimInstance Win32_SoundDevice -ErrorAction SilentlyContinue | ForEach-Object { ([string]$_.Name).Trim() } | Select-Object -Unique)) -join '; ')
+    $pnp = @(Get-CimInstance Win32_PnPEntity -ErrorAction SilentlyContinue)
+    $pick = { param($cls) @($pnp | Where-Object { [string]$_.PNPClass -eq $cls -and [string]$_.Status -eq 'OK' } | ForEach-Object { ([string]$_.Name).Trim() } | Select-Object -Unique) }
+    $cam = @(& $pick 'Camera') + @(& $pick 'Image' | Where-Object { $_ -match '(?i)cam|uvc|webcam|IR|video' })
+    Add-InvRow $s 'Camara' ((@($cam | Select-Object -Unique)) -join '; ')
+    $bt = @($pnp | Where-Object { [string]$_.PNPClass -eq 'Bluetooth' -and [string]$_.PNPDeviceID -match '^(USB|PCI)\\' } | ForEach-Object { ([string]$_.Name).Trim() } | Select-Object -Unique)
+    Add-InvRow $s 'Bluetooth' ($bt -join '; ')
+    Add-InvRow $s 'Lector de huella o rostro' ((& $pick 'Biometric') -join '; ')
+    Add-InvRow $s 'Teclado' ((@(Get-CimInstance Win32_Keyboard -ErrorAction SilentlyContinue | ForEach-Object { ([string]$_.Name).Trim() } | Select-Object -Unique)) -join '; ')
+    Add-InvRow $s 'Mouse o touchpad' ((@(Get-CimInstance Win32_PointingDevice -ErrorAction SilentlyContinue | ForEach-Object { ([string]$_.Name).Trim() } | Select-Object -Unique)) -join '; ')
+    $t = New-Object System.Collections.ArrayList
+    foreach ($p in @(Get-CimInstance Win32_Printer -ErrorAction SilentlyContinue)) {
+        $kind = 'Local'; if ($p.Network) { $kind = 'De red' }
+        if ([string]$p.Name -match '(?i)PDF|XPS|OneNote|Fax|Send To') { $kind = 'Virtual' }
+        $def = ''; if ($p.Default) { $def = 'Si' }
+        [void]$t.Add(@([string]$p.Name, $kind, [string]$p.PortName, $def))
+    }
+    Add-InvTable $s 'Impresoras' @('Impresora', 'Tipo', 'Puerto', 'Predeterminada') $t
+    [void]$secs.Add($s)
+
+    $global:Inventory = $secs
+    return ,$secs
+}
+
+# Ficha en pantalla
+function Show-Inventory($inv) {
+    foreach ($s in @($inv)) {
+        Write-Host ''
+        Write-Host ('  ' + $s.T.ToUpper()) -ForegroundColor Cyan
+        foreach ($r in $s.Rows) { Write-Host ('   {0,-28}' -f $r[0]) -NoNewline -ForegroundColor DarkGray; Write-Host $r[1] }
+        foreach ($tb in $s.Tables) {
+            $used = @(Get-UsedCols $tb)
+            Write-Host ('   ' + $tb.T + ':') -ForegroundColor Gray
+            $objs = @()
+            foreach ($row in $tb.Data) {
+                $o = New-Object PSObject
+                foreach ($i in $used) { $o | Add-Member -MemberType NoteProperty -Name $tb.Cols[$i] -Value ([string]$row[$i]) }
+                $objs += $o
+            }
+            $objs | Format-Table -AutoSize -Wrap | Out-String -Width 220 | Write-Host
+        }
+    }
+}
+
+# Guarda la ficha en JSON (para sistemas de inventario o mesa de ayuda) y la agrega a la
+# tabla de todos los equipos revisados (CSV que abre Excel). Devuelve las rutas.
+function Export-Inventory($inv, [switch]$NoHtml) {
+    $dir = Get-DataDir 'MG Toolkit - Inventario'
+    $stamp = Get-Date -Format 'yyyy-MM-dd_HH-mm'
+    $doc = New-Object System.Collections.Specialized.OrderedDictionary
+    $doc['generado_por'] = $global:AppName + ' v' + $global:AppVer
+    $doc['fecha'] = Get-Date
+    $doc['equipo'] = $env:COMPUTERNAME
+    $list = New-Object System.Collections.ArrayList
+    foreach ($s in @($inv)) {
+        $sec = New-Object System.Collections.Specialized.OrderedDictionary
+        $sec['id'] = $s.Id; $sec['titulo'] = $s.T
+        $datos = New-Object System.Collections.Specialized.OrderedDictionary
+        foreach ($r in $s.Rows) { $datos[$r[0]] = $r[1] }
+        $sec['datos'] = $datos
+        $tabs = New-Object System.Collections.ArrayList
+        foreach ($tb in $s.Tables) {
+            $filas = New-Object System.Collections.ArrayList
+            foreach ($row in $tb.Data) {
+                $f = New-Object System.Collections.Specialized.OrderedDictionary
+                for ($i = 0; $i -lt $tb.Cols.Count; $i++) { $f[$tb.Cols[$i]] = [string]$row[$i] }
+                [void]$filas.Add($f)
+            }
+            $tt = New-Object System.Collections.Specialized.OrderedDictionary
+            $tt['titulo'] = $tb.T; $tt['filas'] = $filas
+            [void]$tabs.Add($tt)
+        }
+        $sec['tablas'] = $tabs
+        [void]$list.Add($sec)
+    }
+    $doc['secciones'] = $list
+    $json = Join-Path $dir ($env:COMPUTERNAME + '_' + $stamp + '.json')
+    [IO.File]::WriteAllText($json, (ConvertTo-MGJson $doc), (New-Object Text.UTF8Encoding($false)))
+
+    # Una fila por equipo: si el equipo ya estaba en la tabla, se reemplaza su fila
+    $sep = (Get-Culture).TextInfo.ListSeparator; if (-not $sep) { $sep = ',' }
+    $q = { param($v) '"' + ([string]$v).Replace('"', '""') + '"' }
+    $disk = ''; foreach ($s in @($inv)) { if ($s.Id -eq 'discos' -and $s.Tables.Count -gt 0) { $disk = (@($s.Tables[0].Data | ForEach-Object { [string]$_[0] + ' ' + $_[3] + ' ' + $_[1] }) -join ' + ') } }
+    $gpu = ''; foreach ($s in @($inv)) { if ($s.Id -eq 'video' -and $s.Tables.Count -gt 0) { $gpu = (@($s.Tables[0].Data | ForEach-Object { [string]$_[0] }) -join ' + ') } }
+    $mac = ''; $ip = ''
+    foreach ($s in @($inv)) { if ($s.Id -eq 'red' -and $s.Tables.Count -gt 0) { foreach ($r in $s.Tables[0].Data) { if ($r[2] -eq 'Conectado') { $mac = $r[4]; $ip = $r[5]; break } } } }
+    $vals = @((Get-Date -Format 'yyyy-MM-dd HH:mm'), $env:COMPUTERNAME, (Get-InvValue $inv 'equipo' 'Fabricante'), (Get-InvValue $inv 'equipo' 'Modelo'),
+        (Get-InvValue $inv 'equipo' 'Tipo'), (Get-InvValue $inv 'equipo' 'Numero de serie'), (Get-InvValue $inv 'cpu' 'Modelo'), (Get-InvValue $inv 'cpu' 'Nucleos e hilos'),
+        (Get-InvValue $inv 'ram' 'Instalada'), (Get-InvValue $inv 'ram' 'Tipo'), (Get-InvValue $inv 'ram' 'Ranuras'), $disk, $gpu,
+        (Get-InvValue $inv 'windows' 'Edicion'), (Get-InvValue $inv 'windows' 'Version'), (Get-InvValue $inv 'windows' 'Licencia'),
+        (Get-InvValue $inv 'placa' 'BIOS'), (Get-InvValue $inv 'placa' 'TPM'), $mac, $ip, (Get-InvValue $inv 'equipo' 'Usuario'))
+    $head = @('Fecha', 'Nombre del equipo', 'Fabricante', 'Modelo', 'Tipo', 'Numero de serie', 'Procesador', 'Nucleos e hilos', 'RAM', 'Tipo de RAM', 'Ranuras de RAM',
+        'Discos', 'Graficos', 'Windows', 'Version', 'Licencia', 'BIOS', 'TPM', 'MAC', 'IP', 'Usuario')
+    $csv = Join-Path $dir 'inventario_equipos.csv'
+    $lines = New-Object System.Collections.ArrayList
+    [void]$lines.Add((@($head | ForEach-Object { & $q $_ }) -join $sep))
+    $key = (& $q $env:COMPUTERNAME)
+    if (Test-Path -LiteralPath $csv) {
+        $old = @([IO.File]::ReadAllLines($csv))
+        for ($i = 1; $i -lt $old.Count; $i++) {
+            $cells = $old[$i].Split([string[]]@($sep), [StringSplitOptions]::None)
+            if ($cells.Count -gt 1 -and $cells[1] -eq $key) { continue }
+            if ($old[$i].Trim()) { [void]$lines.Add($old[$i]) }
+        }
+    }
+    [void]$lines.Add((@($vals | ForEach-Object { & $q $_ }) -join $sep))
+    [IO.File]::WriteAllLines($csv, [string[]]@($lines), (New-Object Text.UTF8Encoding($true)))
+
+    $html = $null; if (-not $NoHtml) { $html = Write-InventoryHtml $inv }
+    return (New-Object PSObject -Property @{ Json = $json; Csv = $csv; Html = $html })
+}
+
+function T-Inventory {
+    Write-Section 'Ficha tecnica completa del equipo'
+    $inv = Get-HardwareInventory
+    Show-Inventory $inv
+    Write-Log ('Ficha tecnica: ' + (Get-InvValue $inv 'equipo' 'Fabricante') + ' ' + (Get-InvValue $inv 'equipo' 'Modelo') + ', serie ' + (Get-InvValue $inv 'equipo' 'Numero de serie'))
+    $f = $null
+    try { $f = Export-Inventory $inv } catch { Write-Host ('  No se pudo guardar la ficha: ' + $_.Exception.Message) -ForegroundColor Yellow; Write-Log ('[AVISO] Exportar ficha: ' + $_.Exception.Message) }
+    if (-not $f) { return }
+    Write-Host ''
+    Write-Host '  Ficha guardada:' -ForegroundColor Green
+    Write-Host ('   Para imprimir o enviar (HTML):      ' + $f.Html)
+    Write-Host ('   Para sistemas de inventario (JSON): ' + $f.Json)
+    Write-Host ('   Todos los equipos revisados (Excel): ' + $f.Csv)
+    Write-Log ('Ficha: ' + $f.Html + ' | ' + $f.Json + ' | ' + $f.Csv)
+    if (Confirm-Action 'Abrir la ficha en el navegador?' $true) { try { Start-Process $f.Html } catch {} }
+}
+
+
+# =====================================================================
+#   SEGURIDAD AVANZADA: BitLocker, SMBv1, Escritorio remoto,
+#   administradores, contrasenas y puertos abiertos
+# =====================================================================
+# Puerto = @(servicio, riesgo, consejo). Riesgo: ALTO / MEDIO / BAJO / NORMAL
+$global:PortCatalog = @{
+    21    = @('FTP', 'ALTO', 'Envia usuarios y contrasenas sin cifrar. Cerrarlo si no se usa.')
+    23    = @('Telnet', 'ALTO', 'Control remoto sin cifrar. Quitarlo en Caracteristicas de Windows.')
+    22    = @('SSH', 'MEDIO', 'Acceso remoto por consola. Usarlo solo con contrasenas fuertes o llaves.')
+    80    = @('Servidor web (HTTP)', 'MEDIO', 'Hay un servidor web en este equipo. Si no se instalo a proposito, revisar el programa.')
+    443   = @('Servidor web (HTTPS)', 'MEDIO', 'Hay un servidor web en este equipo. Si no se instalo a proposito, revisar el programa.')
+    8080  = @('Servidor web alterno', 'MEDIO', 'Hay un servidor web en este equipo. Si no se instalo a proposito, revisar el programa.')
+    135   = @('RPC de Windows', 'NORMAL', 'Propio de Windows.')
+    139   = @('NetBIOS (compartir archivos)', 'BAJO', 'Propio de Windows al compartir archivos. El firewall lo bloquea en redes publicas.')
+    445   = @('Compartir archivos (SMB)', 'BAJO', 'Normal si el equipo comparte carpetas o impresoras. El firewall lo bloquea en redes publicas.')
+    3389  = @('Escritorio remoto', 'MEDIO', 'Permite controlar el equipo a distancia. Nunca abrir este puerto en el router.')
+    5900  = @('VNC (control remoto)', 'ALTO', 'Control remoto que a menudo no tiene contrasena fuerte. Quitarlo si no se usa.')
+    5901  = @('VNC (control remoto)', 'ALTO', 'Control remoto que a menudo no tiene contrasena fuerte. Quitarlo si no se usa.')
+    5985  = @('Administracion remota (WinRM)', 'MEDIO', 'Permite ejecutar comandos a distancia. Normal solo en equipos de empresa.')
+    5986  = @('Administracion remota (WinRM)', 'MEDIO', 'Permite ejecutar comandos a distancia. Normal solo en equipos de empresa.')
+    1433  = @('SQL Server', 'MEDIO', 'Base de datos abierta a la red. Normal si el equipo es el servidor de un sistema.')
+    3306  = @('MySQL / MariaDB', 'MEDIO', 'Base de datos abierta a la red. Si solo se usa en este equipo, limitarla a 127.0.0.1.')
+    33060 = @('MySQL (protocolo X)', 'MEDIO', 'Base de datos abierta a la red. Si solo se usa en este equipo, limitarla a 127.0.0.1.')
+    5432  = @('PostgreSQL', 'MEDIO', 'Base de datos abierta a la red. Si solo se usa en este equipo, limitarla a 127.0.0.1.')
+    27017 = @('MongoDB', 'ALTO', 'Base de datos que muchas veces no pide contrasena. Limitarla a 127.0.0.1.')
+    6379  = @('Redis', 'ALTO', 'Base de datos que normalmente no pide contrasena. Limitarla a 127.0.0.1.')
+    5357  = @('Descubrimiento de red de Windows', 'NORMAL', 'Propio de Windows.')
+    2869  = @('UPnP de Windows', 'BAJO', 'Propio de Windows para compartir multimedia.')
+    7680  = @('Optimizacion de entrega de Windows Update', 'NORMAL', 'Propio de Windows.')
+    5040  = @('Servicio de dispositivos de Windows', 'NORMAL', 'Propio de Windows.')
+}
+$global:WinPortProcs = @('System', 'svchost', 'lsass', 'wininit', 'services', 'spoolsv', 'System (Windows)')
+
+# Programa con firma digital valida (los programas de empresas conocidas la tienen; los virus casi nunca)
+function Test-SignedFile([string]$path) {
+    if (-not $path) { return $false }
+    try { return ([string](Get-AuthenticodeSignature -FilePath $path -ErrorAction Stop).Status -eq 'Valid') } catch { return $false }
+}
+
+function Get-ListeningPorts {
+    $rows = @()
+    if (Test-Cmd 'Get-NetTCPConnection') {
+        foreach ($c in @(Get-NetTCPConnection -State Listen -ErrorAction SilentlyContinue)) { $rows += (New-Object PSObject -Property @{ Addr = [string]$c.LocalAddress; Port = [int]$c.LocalPort; ProcId = [int]$c.OwningProcess }) }
+    } else {
+        foreach ($l in @(netstat.exe -ano)) {
+            if ([string]$l -match '^\s*TCP\s+(\S+):(\d+)\s+(0\.0\.0\.0:0|\[::\]:0)\s+\S+\s+(\d+)\s*$') {
+                $rows += (New-Object PSObject -Property @{ Addr = $matches[1].Trim('[', ']'); Port = [int]$matches[2]; ProcId = [int]$matches[4] })
+            }
+        }
+    }
+    $out = @(); $seen = @{}
+    foreach ($r in @($rows | Where-Object { $_.Addr -notmatch '^(127\.|::1$)' } | Sort-Object Port)) {
+        if ($seen.ContainsKey([string]$r.Port)) { continue }
+        $seen[[string]$r.Port] = $true
+        $pn = ''; $pp = ''; try { $gp = Get-Process -Id $r.ProcId -ErrorAction Stop; $pn = $gp.ProcessName; $pp = [string]$gp.Path } catch {}
+        if ($r.ProcId -eq 4) { $pn = 'System (Windows)' }
+        if ($global:PortCatalog.ContainsKey($r.Port)) { $v = $global:PortCatalog[$r.Port]; $n = $v[0]; $risk = $v[1]; $tip = $v[2] }
+        elseif ($r.Port -ge 49152 -and $global:WinPortProcs -contains $pn) { $n = 'Puerto temporal de Windows'; $risk = 'NORMAL'; $tip = 'Lo abre Windows para comunicarse con otros equipos.' }
+        elseif ($r.Port -ge 49152) { $n = 'Puerto temporal'; $risk = 'BAJO'; $tip = 'Lo abrio un programa instalado. Si no lo reconoces, buscar virus (opcion 21).' }
+        elseif ($pp -match '(?i)\\(AppData|Temp|Users\\Public|ProgramData)\\' -and -not (Test-SignedFile $pp)) { $n = 'Desconocido'; $risk = 'MEDIO'; $tip = 'Lo abre un programa sin firma digital que corre desde una carpeta poco comun (' + $pp + '). Si no lo reconoces, buscar virus (opcion 21).' }
+        else { $n = 'De un programa instalado'; $risk = 'BAJO'; $tip = 'Lo abrio ' + $pn + '. Si no reconoces el programa, desinstalarlo (opcion 79).' }
+        $out += (New-Object PSObject -Property @{ Puerto = $r.Port; Programa = $pn; Servicio = $n; Riesgo = $risk; Consejo = $tip; Direccion = $r.Addr })
+    }
+    return $out
+}
+
+function Get-SystemVolumeEncryption {
+    try { return @(Get-WmiObject -Namespace 'root\cimv2\Security\MicrosoftVolumeEncryption' -Class Win32_EncryptableVolume -Filter ("DriveLetter='" + $env:SystemDrive + "'") -ErrorAction Stop)[0] } catch { return $null }
+}
+
+function Get-Smb1State {
+    $srv = $null
+    try { $srv = [bool](Get-SmbServerConfiguration -ErrorAction Stop).EnableSMB1Protocol }
+    catch {
+        $v = Get-ItemProperty 'HKLM:\SYSTEM\CurrentControlSet\Services\LanmanServer\Parameters' -Name SMB1 -ErrorAction SilentlyContinue
+        if ($v) { $srv = ([int]$v.SMB1 -ne 0) } elseif (-not $global:IsWin8) { $srv = $true }
+    }
+    $cli = $false
+    $m = Get-ItemProperty 'HKLM:\SYSTEM\CurrentControlSet\Services\mrxsmb10' -Name Start -ErrorAction SilentlyContinue
+    if ($m) { $cli = ([int]$m.Start -ne 4) }
+    return (New-Object PSObject -Property @{ Servidor = $srv; Cliente = $cli })
+}
+
+function Get-RdpState {
+    $deny = 1; try { $deny = [int](Get-ItemProperty -Path 'HKLM:\SYSTEM\CurrentControlSet\Control\Terminal Server' -Name fDenyTSConnections -ErrorAction Stop).fDenyTSConnections } catch {}
+    $nla = 1;  try { $nla = [int](Get-ItemProperty -Path 'HKLM:\SYSTEM\CurrentControlSet\Control\Terminal Server\WinStations\RDP-Tcp' -Name UserAuthentication -ErrorAction Stop).UserAuthentication } catch {}
+    return (New-Object PSObject -Property @{ Activo = ($deny -eq 0); Nla = ($nla -eq 1) })
+}
+
+function Add-SecurityAuditChecks {
+    $cat = 'Seguridad avanzada'
+    $chassis = Get-ChassisName
+    $portable = ($chassis -eq 'Laptop' -or $chassis -eq 'Tablet')
+
+    # Cifrado del disco
+    $vol = Get-SystemVolumeEncryption
+    if ($vol) {
+        $conv = -1; try { $conv = [int]$vol.GetConversionStatus().ConversionStatus } catch {}
+        $prot = [int]$vol.ProtectionStatus
+        if ($prot -eq 1) { Add-Check $cat 'Cifrado del disco (BitLocker)' 'OK' ($env:SystemDrive + ' cifrado y protegido') }
+        elseif ($conv -eq 1) { Add-Check $cat 'BitLocker suspendido' 'ATENCION' ($env:SystemDrive + ' esta cifrado pero la proteccion esta suspendida') 'Reanudar la proteccion (opcion 85): mientras este suspendida, la clave queda abierta en el disco.' }
+        elseif ($conv -ge 2) { Add-Check $cat 'Cifrado del disco (BitLocker)' 'INFO' ($env:SystemDrive + ' esta cifrando o descifrando') 'Dejar el equipo encendido hasta que termine.' }
+        elseif ($portable) { Add-Check $cat 'Cifrado del disco (BitLocker)' 'ATENCION' ($env:SystemDrive + ' sin cifrar en un equipo portatil') 'Si la laptop se pierde o la roban, cualquiera puede leer los archivos. Activar BitLocker y guardar la clave de recuperacion fuera del equipo (opcion 65).' }
+        else { Add-Check $cat 'Cifrado del disco (BitLocker)' 'INFO' ($env:SystemDrive + ' sin cifrar') 'Opcional en un equipo de escritorio. Recomendable si guarda datos de clientes o de la empresa.' }
+    } else {
+        $why = 'No disponible en esta edicion de Windows'; $rec = 'Windows Home no trae BitLocker; algunos equipos tienen "Cifrado del dispositivo" en Configuracion > Privacidad y seguridad.'
+        if (Test-Path -LiteralPath "$env:SystemRoot\System32\manage-bde.exe") { $why = 'No se pudo leer el estado del cifrado'; $rec = 'Revisarlo con la opcion 65 (BitLocker).' }
+        Add-Check $cat 'Cifrado del disco (BitLocker)' 'INFO' $why $rec
+    }
+
+    # SMBv1
+    $smb = Get-Smb1State
+    if ($smb.Servidor) { Add-Check $cat 'SMBv1 (protocolo antiguo)' 'CRITICO' 'Activado para compartir archivos: es la puerta que usaron WannaCry y NotPetya' 'Desactivarlo con la opcion 85. Solo dejarlo si una impresora o un NAS muy antiguo guarda escaneos en una carpeta de este equipo.' }
+    elseif ($smb.Cliente) { Add-Check $cat 'SMBv1 (protocolo antiguo)' 'ATENCION' 'Activado para conectarse a otros equipos' 'Desactivarlo con la opcion 85, salvo que haga falta para entrar a un NAS o equipo muy antiguo.' }
+    elseif ($null -ne $smb.Servidor -or $global:IsWin10) { Add-Check $cat 'SMBv1 (protocolo antiguo)' 'OK' 'Desactivado' }
+
+    # Escritorio remoto
+    $rdp = Get-RdpState
+    if ($rdp.Activo -and -not $rdp.Nla) { Add-Check $cat 'Escritorio remoto sin NLA' 'CRITICO' 'Acepta conexiones sin autenticacion a nivel de red' 'Exigir autenticacion a nivel de red (opcion 85 o 100): asi nadie llega a la pantalla de inicio sin una cuenta valida.' }
+    elseif ($rdp.Activo) { Add-Check $cat 'Escritorio remoto' 'INFO' 'Activado, con autenticacion a nivel de red' 'Desactivarlo si no se usa (opcion 66). Nunca abrir el puerto 3389 en el router.' }
+    else { Add-Check $cat 'Escritorio remoto' 'OK' 'Desactivado' }
+
+    # Administradores y cuentas
+    $admins = @(Get-LocalAdmins)
+    $accs = @(Get-WmiObject Win32_UserAccount -Filter 'LocalAccount=True AND Disabled=False' -ErrorAction SilentlyContinue)
+    if ($admins.Count -gt 2) { Add-Check $cat 'Administradores del equipo' 'ATENCION' ([string]$admins.Count + ': ' + ($admins -join ', ')) 'Dejar como administrador solo a quien instala programas. El resto, usuario estandar (opcion 64): un virus abierto por un usuario estandar no puede tocar Windows.' }
+    elseif ($admins.Count -gt 0) { Add-Check $cat 'Administradores del equipo' 'OK' ($admins -join ', ') }
+    $builtin = @($accs | Where-Object { ([string]$_.SID).EndsWith('-500') })
+    if ($builtin.Count -gt 0) { Add-Check $cat 'Cuenta Administrador integrada' 'ATENCION' ('La cuenta "' + $builtin[0].Name + '" esta activa') 'Es la primera que prueban los ataques. Desactivarla (opcion 85) si existe otra cuenta de administrador con contrasena.' }
+    $special = { param($a) $sid = [string]$a.SID; ($sid.EndsWith('-501') -or $sid.EndsWith('-503') -or $sid.EndsWith('-504')) }
+    $noReq = @($accs | Where-Object { -not $_.PasswordRequired -and -not (& $special $_) })
+    if ($noReq.Count -gt 0) { Add-Check $cat 'Cuentas sin contrasena obligatoria' 'ATENCION' ((@($noReq | ForEach-Object { $_.Name })) -join ', ') 'Pueden tener la contrasena vacia: cualquiera con el equipo enfrente entra. Ponerles contrasena o PIN.' }
+    $never = @($accs | Where-Object { $_.PasswordRequired -and -not $_.PasswordExpires -and -not (& $special $_) })
+    if ($never.Count -gt 0) { Add-Check $cat 'Contrasenas que nunca caducan' 'INFO' ((@($never | ForEach-Object { $_.Name })) -join ', ') 'Normal en casa: hoy se recomienda una contrasena larga en lugar de cambiarla seguido. En una empresa, seguir su politica de contrasenas.' }
+
+    # Puertos abiertos
+    $ports = @(Get-ListeningPorts)
+    $global:Results['Puertos'] = $ports
+    $fmt = { param($l) (@($l | ForEach-Object { [string]$_.Puerto + ' ' + $_.Servicio + ' (' + $_.Programa + ')' })) -join '; ' }
+    $high = @($ports | Where-Object { $_.Riesgo -eq 'ALTO' })
+    $med  = @($ports | Where-Object { $_.Riesgo -eq 'MEDIO' })
+    if ($high.Count -gt 0) { Add-Check $cat 'Puertos abiertos peligrosos' 'CRITICO' (& $fmt $high) 'Cerrar o desinstalar el programa que los abre si no se usa. La lista completa esta en el informe (seccion Seguridad).' }
+    if ($med.Count -gt 0) { Add-Check $cat 'Puertos abiertos a revisar' 'ATENCION' (& $fmt $med) 'Comprobar que cada uno es de un programa conocido y necesario.' }
+    if ($high.Count -eq 0 -and $med.Count -eq 0) { Add-Check $cat 'Puertos abiertos' 'OK' ([string]$ports.Count + ' puerto(s) abiertos, ninguno de riesgo') }
+}
+
+function Disable-Smb1 {
+    if (Test-Cmd 'Set-SmbServerConfiguration') { Step 'Desactivar SMBv1 para compartir archivos' { Set-SmbServerConfiguration -EnableSMB1Protocol $false -Force -ErrorAction Stop } }
+    else { Step 'Desactivar SMBv1 para compartir archivos' { Set-Reg 'HKLM:\SYSTEM\CurrentControlSet\Services\LanmanServer\Parameters' 'SMB1' 0 } }
+    if (Get-ItemProperty 'HKLM:\SYSTEM\CurrentControlSet\Services\mrxsmb10' -ErrorAction SilentlyContinue) {
+        Step 'Desactivar SMBv1 para conectarse a otros equipos' { sc.exe config lanmanworkstation depend= bowser/mrxsmb20/nsi | Out-Null; sc.exe config mrxsmb10 start= disabled }
+    }
+    if (Test-Cmd 'Get-WindowsOptionalFeature') {
+        $f = $null; try { $f = Get-WindowsOptionalFeature -Online -FeatureName SMB1Protocol -ErrorAction Stop } catch {}
+        if ($f -and [string]$f.State -eq 'Enabled') { Step 'Quitar la caracteristica SMB 1.0 de Windows' { Disable-WindowsOptionalFeature -Online -FeatureName SMB1Protocol -NoRestart -ErrorAction Stop | Out-Null } }
+    }
+    Write-Host '  Reinicia el equipo para terminar. Para volver a activarlo: Caracteristicas de Windows > "Compatibilidad con el protocolo para compartir archivos SMB 1.0/CIFS".' -ForegroundColor DarkGray
+}
+
+function T-SecurityAudit {
+    Write-Section 'Seguridad avanzada'
+    Write-Host '  Revisando cifrado, protocolos antiguos, acceso remoto, cuentas y puertos abiertos...'
+    $keep = $global:Checks
+    $global:Checks = New-Object System.Collections.ArrayList
+    Add-SecurityAuditChecks
+    $list = @($global:Checks | Sort-Object -Property @{ Expression = { Get-SevRank $_.Estado } })
+    $global:Checks = $keep
+    Write-Host ''
+    foreach ($c in $list) {
+        $cc = 'Green'; $tag = 'BIEN'
+        if ($c.Estado -eq 'CRITICO') { $cc = 'Red'; $tag = 'CRITICO' } elseif ($c.Estado -eq 'ATENCION') { $cc = 'Yellow'; $tag = 'ATENCION' } elseif ($c.Estado -eq 'INFO') { $cc = 'Cyan'; $tag = 'INFO' }
+        Write-Host ('   {0,-9}' -f $tag) -NoNewline -ForegroundColor $cc
+        Write-Host ($c.Elemento + ': ') -NoNewline -ForegroundColor White
+        Write-Host $c.Detalle -ForegroundColor Gray
+        if ($c.Recomendacion -and $c.Estado -ne 'OK') { Write-Host ('             -> ' + $c.Recomendacion) -ForegroundColor DarkGray }
+        Write-Log ('[SEGURIDAD] [' + $c.Estado + '] ' + $c.Elemento + ': ' + $c.Detalle)
+    }
+    $ports = @($global:Results['Puertos'])
+    if ($ports.Count -gt 0) {
+        Write-Host ''
+        Write-Host '  Puertos abiertos hacia la red:' -ForegroundColor Cyan
+        $ports | Select-Object Puerto, Servicio, Programa, Riesgo | Show-Table
+    }
+
+    # Arreglos que se pueden hacer desde aqui
+    $fix = @()
+    $smb = Get-Smb1State
+    if ($smb.Servidor -or $smb.Cliente) { $fix += @{ N = 'Desactivar SMBv1 (pide reiniciar)'; A = { Disable-Smb1 } } }
+    $rdp = Get-RdpState
+    if ($rdp.Activo -and -not $rdp.Nla) { $fix += @{ N = 'Exigir autenticacion a nivel de red en Escritorio remoto'; A = { Step 'Exigir autenticacion a nivel de red' { Set-Reg 'HKLM:\SYSTEM\CurrentControlSet\Control\Terminal Server\WinStations\RDP-Tcp' 'UserAuthentication' 1 } } } }
+    $vol = Get-SystemVolumeEncryption
+    if ($vol -and [int]$vol.ProtectionStatus -eq 0) {
+        $conv = -1; try { $conv = [int]$vol.GetConversionStatus().ConversionStatus } catch {}
+        if ($conv -eq 1) { $fix += @{ N = ('Reanudar BitLocker en ' + $env:SystemDrive); A = { Step ('Reanudar BitLocker en ' + $env:SystemDrive) { manage-bde.exe -protectors -enable $env:SystemDrive } } } }
+    }
+    $me = ''; try { $me = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value } catch {}
+    $accs = @(Get-WmiObject Win32_UserAccount -Filter 'LocalAccount=True AND Disabled=False' -ErrorAction SilentlyContinue)
+    $bi = @($accs | Where-Object { ([string]$_.SID).EndsWith('-500') })
+    if ($bi.Count -gt 0 -and [string]$bi[0].SID -ne $me -and @(Get-LocalAdmins).Count -ge 2) {
+        $fix += @{ N = ('Desactivar la cuenta integrada "' + $bi[0].Name + '"'); A = { Step 'Desactivar la cuenta Administrador integrada' { foreach ($w in @(Get-WmiObject Win32_UserAccount -Filter 'LocalAccount=True' | Where-Object { ([string]$_.SID).EndsWith('-500') })) { $w.Disabled = $true; [void]$w.Put() } } } }
+    }
+    Write-Host ''
+    if ($fix.Count -eq 0) { Write-Host '  No hay nada que se pueda corregir desde aqui.' -ForegroundColor Green; return }
+    Write-Host '  Se puede corregir:' -ForegroundColor Cyan
+    for ($i = 0; $i -lt $fix.Count; $i++) { Write-Host ('   ' + ($i + 1) + '. ' + $fix[$i].N) }
+    $idx = Get-Selection (Read-Host '  Numeros a corregir (ej: 1,2), T = todo, ENTER = nada') $fix.Count
+    foreach ($k in $idx) { if (Test-Cancel) { break }; & $fix[$k].A }
+}
+
+# =====================================================================
+#   INDICE DE CONFIABILIDAD (Monitor de confiabilidad de Windows)
+# =====================================================================
+function Get-ReliabilityData([int]$days = 30) {
+    $res = New-Object PSObject -Property @{ Ok = $false; Days = @(); Current = $null; Min = $null; Top = @() }
+    $since = (Get-Date).Date.AddDays(-($days - 1))
+    $dmtf = [Management.ManagementDateTimeConverter]::ToDmtfDateTime($since)
+    $rows = @()
+    try { $rows = @(Get-WmiObject -Class Win32_ReliabilityStabilityMetrics -Filter ("TimeGenerated >= '" + $dmtf + "'") -ErrorAction Stop) } catch { return $res }
+    $byDay = @{}
+    foreach ($r in $rows) {
+        try { $t = [Management.ManagementDateTimeConverter]::ToDateTime([string]$r.TimeGenerated) } catch { continue }
+        $k = $t.ToString('yyyy-MM-dd')
+        if (-not $byDay.ContainsKey($k) -or $byDay[$k][0] -lt $t) { $byDay[$k] = @($t, [double]$r.SystemStabilityIndex) }
+    }
+    $ev = @{}; $top = @{}
+    try {
+        foreach ($r in @(Get-WmiObject -Class Win32_ReliabilityRecords -Filter ("TimeGenerated >= '" + $dmtf + "'") -ErrorAction Stop)) {
+            $src = [string]$r.SourceName; $id = [int]$r.EventIdentifier; $kind = ''
+            if (($src -eq 'Application Error' -and $id -eq 1000) -or ($src -eq 'Application Hang' -and $id -eq 1002)) { $kind = 'App' }
+            elseif (($src -match 'WER-SystemErrorReporting' -and $id -eq 1001) -or ($src -eq 'EventLog' -and $id -eq 6008) -or ($src -match 'Kernel-Power' -and $id -eq 41)) { $kind = 'Win' }
+            elseif (($src -match 'WindowsUpdateClient' -and $id -eq 20) -or ($src -eq 'MsiInstaller' -and $id -eq 11708)) { $kind = 'Inst' }
+            if (-not $kind) { continue }
+            try { $d = [Management.ManagementDateTimeConverter]::ToDateTime([string]$r.TimeGenerated).ToString('yyyy-MM-dd') } catch { continue }
+            if (-not $ev.ContainsKey($d)) { $ev[$d] = @{ App = 0; Win = 0; Inst = 0 } }
+            $ev[$d][$kind] = $ev[$d][$kind] + 1
+            if ($kind -eq 'App' -and $r.ProductName) { $pn = [string]$r.ProductName; if ($top.ContainsKey($pn)) { $top[$pn] = $top[$pn] + 1 } else { $top[$pn] = 1 } }
+        }
+    } catch {}
+    $list = @()
+    for ($i = 0; $i -lt $days; $i++) {
+        $day = $since.AddDays($i); $k = $day.ToString('yyyy-MM-dd')
+        $v = $null; if ($byDay.ContainsKey($k)) { $v = [math]::Round($byDay[$k][1], 1) }
+        $e = @{ App = 0; Win = 0; Inst = 0 }; if ($ev.ContainsKey($k)) { $e = $ev[$k] }
+        $list += (New-Object PSObject -Property @{ Fecha = $day; V = $v; App = $e.App; Win = $e.Win; Inst = $e.Inst })
+    }
+    $vals = @($list | Where-Object { $null -ne $_.V })
+    if ($vals.Count -eq 0) { return $res }
+    $res.Ok = $true
+    $res.Days = $list
+    $res.Current = $vals[$vals.Count - 1].V
+    $res.Min = (@($vals | Sort-Object V))[0].V
+    $res.Top = @($top.GetEnumerator() | Sort-Object Value -Descending | Select-Object -First 5 | ForEach-Object { New-Object PSObject -Property @{ Programa = $_.Key; Fallos = $_.Value } })
+    return $res
+}
+
+function Add-ReliabilityCheck($rel) {
+    if (-not $rel -or -not $rel.Ok) {
+        Add-Check 'Estabilidad' 'Indice de confiabilidad' 'INFO' 'Sin datos: Windows no esta registrando la confiabilidad' 'Se activa con la tarea "RacTask" (Programador de tareas > Microsoft > Windows > RAC). En algunas ediciones viene apagada.'
+        return
+    }
+    $d = (Format-Inv $rel.Current) + ' de 10 hoy (el minimo en 30 dias fue ' + (Format-Inv $rel.Min) + ')'
+    $rec = 'Ver que fallo cada dia en el informe (seccion Estabilidad) o con "perfmon /rel".'
+    if ($rel.Current -ge 7) { Add-Check 'Estabilidad' 'Indice de confiabilidad' 'OK' $d }
+    elseif ($rel.Current -ge 5) { Add-Check 'Estabilidad' 'Indice de confiabilidad' 'INFO' $d $rec }
+    elseif ($rel.Current -ge 3) { Add-Check 'Estabilidad' 'Indice de confiabilidad' 'ATENCION' $d $rec }
+    else { Add-Check 'Estabilidad' 'Indice de confiabilidad' 'CRITICO' $d $rec }
+}
+
+# =====================================================================
+#   PRUEBAS DE RENDIMIENTO (CPU, RAM y disco), comparables entre equipos
+# =====================================================================
+$benchSrc = @'
+using System;
+using System.Threading;
+using System.Diagnostics;
+public static class MGBench {
+    public static long Sink;
+    static long Work(long iters) {
+        ulong x = 88172645463325252UL; double acc = 0;
+        for (long i = 0; i < iters; i++) { x ^= x << 13; x ^= x >> 7; x ^= x << 17; acc += (double)(x & 0xFFFF) * 0.5; }
+        return (long)acc ^ (long)x;
+    }
+    // millones de operaciones por segundo con un solo nucleo
+    public static double SingleThread(int ms) {
+        Stopwatch sw = Stopwatch.StartNew(); long ops = 0; long s = 0;
+        while (sw.ElapsedMilliseconds < ms) { s ^= Work(1000000); ops += 1000000; }
+        sw.Stop(); Interlocked.Add(ref Sink, s);
+        return ops / sw.Elapsed.TotalSeconds / 1e6;
+    }
+    // millones de operaciones por segundo con todos los nucleos
+    public static double MultiThread(int threads, int ms) {
+        long[] counts = new long[threads]; Thread[] ts = new Thread[threads];
+        ManualResetEvent go = new ManualResetEvent(false);
+        for (int t = 0; t < threads; t++) {
+            int id = t;
+            ts[t] = new Thread(delegate() {
+                go.WaitOne(); long ops = 0; long s = 0; Stopwatch w = Stopwatch.StartNew();
+                while (w.ElapsedMilliseconds < ms) { s ^= Work(1000000); ops += 1000000; }
+                counts[id] = ops; Interlocked.Add(ref Sink, s);
+            });
+            ts[t].IsBackground = true; ts[t].Start();
+        }
+        Stopwatch sw = Stopwatch.StartNew(); go.Set();
+        foreach (Thread th in ts) th.Join();
+        sw.Stop();
+        long total = 0; foreach (long c in counts) total += c;
+        return total / sw.Elapsed.TotalSeconds / 1e6;
+    }
+    // GB/s copiando un bloque grande de memoria
+    public static double MemCopy(int mb, int ms) {
+        byte[] a = new byte[mb * 1048576]; byte[] b = new byte[a.Length];
+        for (int i = 0; i < a.Length; i += 4096) { a[i] = 1; b[i] = 1; }
+        Buffer.BlockCopy(a, 0, b, 0, a.Length);
+        Stopwatch sw = Stopwatch.StartNew(); double bytes = 0;
+        while (sw.ElapsedMilliseconds < ms) { Buffer.BlockCopy(a, 0, b, 0, a.Length); bytes += a.Length; }
+        sw.Stop();
+        return bytes / sw.Elapsed.TotalSeconds / 1e9;
+    }
+    // nanosegundos por acceso aleatorio (latencia de la RAM)
+    public static double MemLatency(int mb, int steps) {
+        int n = mb * 262144; int lines = n / 16; int[] next = new int[n]; int[] perm = new int[lines];
+        for (int i = 0; i < lines; i++) perm[i] = i;
+        Random r = new Random(12345);
+        for (int i = lines - 1; i > 0; i--) { int j = r.Next(i); int t = perm[i]; perm[i] = perm[j]; perm[j] = t; }
+        for (int i = 0; i < lines; i++) next[perm[i] * 16] = perm[(i + 1) % lines] * 16;
+        int p = 0; for (int i = 0; i < lines; i++) p = next[p];
+        Stopwatch sw = Stopwatch.StartNew();
+        for (int i = 0; i < steps; i++) p = next[p];
+        sw.Stop(); Interlocked.Add(ref Sink, p);
+        return sw.Elapsed.TotalMilliseconds * 1e6 / steps;
+    }
+}
+'@
+function Initialize-Bench { if (-not ('MGBench' -as [type])) { Add-Type -TypeDefinition $benchSrc } }
+
+# Valores del equipo de referencia (= 1000 puntos): laptop de gama media de 2023 (AMD Ryzen 5 7535HS, 6 nucleos, DDR5 4800). Sirven para que el resultado se pueda comparar
+# entre equipos: 1500 = 50% mas rapido que la referencia, 500 = la mitad.
+$global:BenchRef = @{ Cpu1 = 350.0; CpuN = 2800.0; Mem = 12.0; Lat = 160.0; DiskSeq = 2000.0; DiskRnd = 300.0 }
+
+function Measure-DiskWinsat([string]$letter) {
+    if (-not (Get-Command winsat.exe -ErrorAction SilentlyContinue)) { return $null }
+    $out = (& winsat.exe disk -drive $letter 2>&1 | Out-String)
+    $res = @{}
+    foreach ($m in [regex]::Matches($out, 'Disk\s+(Random|Sequential)\s+[\d\.,]+\s+(Read|Write)\s+([\d\.,]+)\s+MB/s')) {
+        $res[$m.Groups[1].Value + ' ' + $m.Groups[2].Value] = [double]::Parse($m.Groups[3].Value.Replace(',', '.'), [Globalization.CultureInfo]::InvariantCulture)
+    }
+    if ($res.Count -eq 0) { Write-Log ('winsat sin resultados: ' + $out); return $null }
+    return $res
+}
+
+function Invoke-Benchmark([bool]$disk) {
+    Initialize-Bench
+    $thr = [Environment]::ProcessorCount
+    try { if (@(Get-CimInstance Win32_Battery -ErrorAction SilentlyContinue | Where-Object { [int]$_.BatteryStatus -eq 1 }).Count -gt 0) { Write-Host '  Ojo: el equipo esta usando la bateria. Conecta el cargador para un resultado real.' -ForegroundColor Yellow } } catch {}
+    Write-Host '  [1/4] Procesador con un nucleo (5 s)...'
+    # Varias mediciones cortas y se queda la mejor: asi otro programa que se active un momento no arruina el resultado
+    [void][MGBench]::SingleThread(700)
+    $c1 = 0; for ($i = 0; $i -lt 3; $i++) { $c1 = [math]::Max($c1, [MGBench]::SingleThread(1700)) }
+    if (Test-Cancel) { return $null }
+    Write-Host ('  [2/4] Procesador con todos los nucleos (' + $thr + ' hilos, 5 s)...')
+    $cn = 0; for ($i = 0; $i -lt 2; $i++) { $cn = [math]::Max($cn, [MGBench]::MultiThread($thr, 2500)) }
+    if (Test-Cancel) { return $null }
+    Write-Host '  [3/4] Memoria RAM: velocidad y tiempo de respuesta (5 s)...'
+    $freeMB = (Get-RamStatus).Libre * 1024
+    $mb = 256; if ($freeMB -lt 1500) { $mb = 64 } elseif ($freeMB -lt 3000) { $mb = 128 }
+    $bw = $null; $lat = $null
+    try { $bw = [math]::Max([MGBench]::MemCopy($mb, 1200), [MGBench]::MemCopy($mb, 1200)) } catch { try { $bw = [MGBench]::MemCopy(64, 2000) } catch {} }
+    try { $lm = [math]::Min($mb, 128); $lat = [math]::Min([MGBench]::MemLatency($lm, 5000000), [MGBench]::MemLatency($lm, 5000000)) } catch { try { $lat = [MGBench]::MemLatency(64, 8000000) } catch {} }
+    [GC]::Collect()
+    if (Test-Cancel) { return $null }
+    $seq = $null; $rnd = $null
+    if ($disk) {
+        Write-Host '  [4/4] Disco de Windows (1 a 2 minutos)...'
+        $d = Measure-DiskWinsat ($env:SystemDrive.TrimEnd(':'))
+        if ($d) { $seq = $d['Sequential Read']; $rnd = $d['Random Read'] } else { Write-Host '     No se pudo medir el disco.' -ForegroundColor Yellow }
+    } else { Write-Host '  [4/4] Disco: omitido' -ForegroundColor DarkGray }
+    $ref = $global:BenchRef
+    $ratios = @(($c1 / $ref.Cpu1), ($cn / $ref.CpuN))
+    if ($bw) { $ratios += ($bw / $ref.Mem) }
+    if ($lat) { $ratios += ($ref.Lat / $lat) }
+    if ($seq) { $ratios += ($seq / $ref.DiskSeq) }
+    if ($rnd) { $ratios += ($rnd / $ref.DiskRnd) }
+    $logSum = 0.0; foreach ($x in $ratios) { $logSum += [math]::Log([math]::Max($x, 0.001)) }
+    $idx = [int][math]::Round(1000 * [math]::Exp($logSum / $ratios.Count))
+    $r = New-Object PSObject -Property @{ Fecha = (Get-Date); Cpu1 = [math]::Round($c1); CpuN = [math]::Round($cn); Hilos = $thr; Mem = $(if ($bw) { [math]::Round($bw, 1) } else { $null }); Lat = $(if ($lat) { [math]::Round($lat, 1) } else { $null }); DiskSeq = $(if ($seq) { [math]::Round($seq) } else { $null }); DiskRnd = $(if ($rnd) { [math]::Round($rnd, 1) } else { $null }); Indice = $idx }
+    $global:Results['Bench'] = $r
+    $global:LastBench = $r
+    return $r
+}
+
+# Texto de cada medicion con su valoracion
+function Get-BenchRows($r) {
+    $rows = @()
+    $pct = { param($v, $ref) [int][math]::Round(100 * $v / $ref) }
+    $rows += (New-Object PSObject -Property @{ N = 'Procesador, un nucleo'; V = ('{0:N0} M op/s' -f $r.Cpu1); P = (& $pct $r.Cpu1 $global:BenchRef.Cpu1); Q = 'Rapidez al abrir programas y navegar' })
+    $rows += (New-Object PSObject -Property @{ N = ('Procesador, todos los nucleos (' + $r.Hilos + ' hilos)'); V = ('{0:N0} M op/s' -f $r.CpuN); P = (& $pct $r.CpuN $global:BenchRef.CpuN); Q = 'Trabajo pesado: video, compilar, varias cosas a la vez' })
+    if ($r.Mem) {
+        $q = 'Normal'; if ($r.Mem -lt 5) { $q = 'Lenta: puede ser un solo modulo de RAM (sin doble canal) o RAM antigua' } elseif ($r.Mem -ge 12) { $q = 'Muy rapida' }
+        $rows += (New-Object PSObject -Property @{ N = 'Memoria RAM, velocidad de copia'; V = ((Format-Inv $r.Mem) + ' GB/s'); P = (& $pct $r.Mem $global:BenchRef.Mem); Q = $q })
+    }
+    if ($r.Lat) {
+        $q = 'Normal'; if ($r.Lat -gt 230) { $q = 'Lenta' } elseif ($r.Lat -lt 120) { $q = 'Muy rapida' }
+        $rows += (New-Object PSObject -Property @{ N = 'Memoria RAM, tiempo de respuesta'; V = ((Format-Inv $r.Lat) + ' ns'); P = (& $pct $global:BenchRef.Lat $r.Lat); Q = ($q + ' (menos es mejor)') })
+    }
+    if ($r.DiskSeq) {
+        $q = 'SSD SATA'; if ($r.DiskSeq -lt 200) { $q = 'Disco mecanico (HDD): cambiarlo por un SSD es la mejora mas grande posible' } elseif ($r.DiskSeq -ge 1000) { $q = 'SSD NVMe' }
+        $rows += (New-Object PSObject -Property @{ N = 'Disco, lectura de archivos grandes'; V = ('{0:N0} MB/s' -f $r.DiskSeq); P = (& $pct $r.DiskSeq $global:BenchRef.DiskSeq); Q = $q })
+    }
+    if ($r.DiskRnd) {
+        $q = 'Normal'; if ($r.DiskRnd -lt 5) { $q = 'Muy lenta: Windows y los programas tardaran en abrir' }
+        $rows += (New-Object PSObject -Property @{ N = 'Disco, lectura de archivos pequenos'; V = ((Format-Inv $r.DiskRnd) + ' MB/s'); P = (& $pct $r.DiskRnd $global:BenchRef.DiskRnd); Q = $q })
+    }
+    return $rows
+}
+
+function Save-BenchCsv($r) {
+    $dir = Get-DataDir 'MG Toolkit - Inventario'
+    $csv = Join-Path $dir 'comparativa_rendimiento.csv'
+    $sep = (Get-Culture).TextInfo.ListSeparator; if (-not $sep) { $sep = ',' }
+    $cs = Get-CimInstance Win32_ComputerSystem
+    $cpu = ((([string]@(Get-CimInstance Win32_Processor)[0].Name) -replace '\s+', ' ').Trim())
+    $q = { param($v) '"' + ([string]$v).Replace('"', '""') + '"' }
+    $vals = @($r.Fecha.ToString('yyyy-MM-dd HH:mm'), $env:COMPUTERNAME, ((Get-CleanStr $cs.Manufacturer) + ' ' + (Get-CleanStr $cs.Model)).Trim(), $cpu,
+        [math]::Round([double]$cs.TotalPhysicalMemory / 1GB), $r.Indice, $r.Cpu1, $r.CpuN, $r.Mem, $r.Lat, $r.DiskSeq, $r.DiskRnd)
+    if (-not (Test-Path -LiteralPath $csv)) {
+        $head = @('Fecha', 'Equipo', 'Modelo', 'Procesador', 'RAM (GB)', 'Indice MG', 'CPU 1 nucleo (M op/s)', 'CPU todos (M op/s)', 'RAM (GB/s)', 'RAM (ns)', 'Disco grandes (MB/s)', 'Disco pequenos (MB/s)')
+        [IO.File]::WriteAllText($csv, ((@($head | ForEach-Object { & $q $_ }) -join $sep) + "`r`n"), (New-Object Text.UTF8Encoding($true)))
+    }
+    [IO.File]::AppendAllText($csv, ((@($vals | ForEach-Object { & $q $_ }) -join $sep) + "`r`n"), (New-Object Text.UTF8Encoding($false)))
+    return $csv
+}
+
+function Show-BenchRanking([string]$csv) {
+    if (-not (Test-Path -LiteralPath $csv)) { return }
+    $sep = (Get-Culture).TextInfo.ListSeparator; if (-not $sep) { $sep = ',' }
+    $rows = @(); try { $rows = @(Import-Csv -Path $csv -Delimiter $sep) } catch { return }
+    # el resultado mas reciente de cada equipo
+    $last = @{}; foreach ($r in $rows) { $last[[string]$r.Equipo] = $r }
+    if ($last.Count -lt 2) { return }
+    Write-Host ''
+    Write-Host '  Comparacion con los otros equipos medidos con MG Toolkit:' -ForegroundColor Cyan
+    $pos = 0
+    foreach ($r in @($last.Values | Sort-Object { [int]$_.'Indice MG' } -Descending | Select-Object -First 12)) {
+        $pos++
+        $col = 'Gray'; if ($r.Equipo -eq $env:COMPUTERNAME) { $col = 'Green' }
+        Write-Host ('   {0,2}. {1,6}  {2,-18} {3}' -f $pos, $r.'Indice MG', $r.Equipo, $r.Modelo) -ForegroundColor $col
+    }
+}
+
+function T-Benchmark {
+    Write-Section 'Pruebas de rendimiento: procesador, memoria y disco'
+    Write-Host '  Cierra los programas y no uses el equipo durante la prueba (de 15 segundos a 3 minutos).' -ForegroundColor Yellow
+    Write-Host '  El resultado se puede comparar entre equipos: 1000 puntos = laptop de gama media de 2023 (Ryzen 5, DDR5).' -ForegroundColor DarkGray
+    if ($global:DryRun) { Write-Host '  [SIM] Se medirian el procesador, la memoria y el disco.' -ForegroundColor DarkYellow; return }
+    $disk = Confirm-Action 'Medir tambien el disco? (1 a 2 minutos mas)' $true
+    $r = $null
+    try { $r = Invoke-Benchmark $disk } catch { Write-Host ('  No se pudo completar la prueba: ' + $_.Exception.Message) -ForegroundColor Red; Write-Log ('[ERROR] Benchmark: ' + $_.Exception.Message); return }
+    if (-not $r) { return }
+    Write-Host ''
+    $col = 'Green'; if ($r.Indice -lt 700) { $col = 'Yellow' }; if ($r.Indice -lt 400) { $col = 'Red' }
+    Write-Host ('  INDICE MG: ' + $r.Indice + ' puntos') -ForegroundColor $col
+    Write-Host ''
+    foreach ($x in (Get-BenchRows $r)) {
+        Write-Host ('   {0,-42} {1,14}   {2,4}% de la referencia   ' -f $x.N, $x.V, $x.P) -NoNewline
+        Write-Host $x.Q -ForegroundColor DarkGray
+    }
+    Write-Log ('Rendimiento: indice ' + $r.Indice + ' | CPU1 ' + $r.Cpu1 + ' | CPUN ' + $r.CpuN + ' | RAM ' + $r.Mem + ' GB/s ' + $r.Lat + ' ns | disco ' + $r.DiskSeq + ' / ' + $r.DiskRnd + ' MB/s')
+    try {
+        $csv = Save-BenchCsv $r
+        Show-BenchRanking $csv
+        Write-Host ''
+        Write-Host ('  Guardado en la tabla comparativa: ' + $csv) -ForegroundColor DarkGray
+    } catch { Write-Log ('[AVISO] Comparativa: ' + $_.Exception.Message) }
+    Write-Host '  El resultado tambien aparece en el informe de la opcion 3.' -ForegroundColor DarkGray
+}
+
+# =====================================================================
+#   INFORMES DE ENERGIA DE WINDOWS (powercfg)
+# =====================================================================
+function Add-EnergyFile([string]$name, [string]$file) {
+    if (-not $global:EnergyFiles) { $global:EnergyFiles = New-Object System.Collections.ArrayList }
+    foreach ($e in $global:EnergyFiles) { if ($e.F -eq $file) { return } }
+    [void]$global:EnergyFiles.Add((New-Object PSObject -Property @{ N = $name; F = $file; Hora = (Get-Date) }))
+}
+
+function New-BatteryReport([switch]$Quiet) {
+    if (-not $global:IsWin8 -or @(Get-CimInstance Win32_Battery -ErrorAction SilentlyContinue).Count -eq 0) { return $null }
+    $f = Join-Path $global:LogDir ('Bateria_' + $env:COMPUTERNAME + '_' + (Get-Date -Format 'yyyy-MM-dd_HH-mm') + '.html')
+    if ($global:DryRun) { if (-not $Quiet) { Write-Host '  [SIM] powercfg /batteryreport' -ForegroundColor DarkYellow }; return $null }
+    $null = & powercfg.exe /batteryreport /output $f 2>&1
+    if (Test-Path -LiteralPath $f) { Add-EnergyFile 'Informe de bateria' $f; return $f }
+    return $null
+}
+
+function Test-ModernStandby {
+    $txt = (@(powercfg.exe /a 2>$null) -join "`n")
+    $avail = $txt; $i = $txt.IndexOf("`n`n"); if ($i -gt 0) { $avail = $txt.Substring(0, $i) }
+    return ($avail -match 'S0')
+}
+
+function T-EnergyReports {
+    Write-Section 'Informes de energia de Windows'
+    $hasBat = (@(Get-CimInstance Win32_Battery -ErrorAction SilentlyContinue).Count -gt 0)
+    Write-Host '   1. Informe de bateria: desgaste, ciclos de carga y cuanto dura'
+    Write-Host '   2. Diagnostico de consumo: que gasta energia o impide ahorrar (tarda 60 segundos)'
+    Write-Host '   3. Estudio de suspension: que gasta bateria con el equipo en espera'
+    Write-Host '   T. Los tres'
+    Write-Host '   0. Volver'
+    $sel = (Read-Host '  Opcion').Trim().ToUpper()
+    if (-not $sel -or $sel -eq '0') { return }
+    $want = @(); if ($sel -eq 'T') { $want = @('1', '2', '3') } else { $want = @($sel -split '[,\s]+') }
+    $made = @()
+    if ($want -contains '1') {
+        if (-not $hasBat) { Write-Host '  Este equipo no tiene bateria: no hay informe de bateria.' -ForegroundColor DarkGray }
+        elseif (-not $global:IsWin8) { Show-NotSupported 'El informe de bateria' }
+        else { $f = New-BatteryReport; if ($f) { $made += $f; Write-Host ('  Informe de bateria: ' + $f) -ForegroundColor Green } else { Write-Host '  No se pudo crear el informe de bateria.' -ForegroundColor Yellow } }
+    }
+    if ($want -contains '2' -and -not (Test-Cancel)) {
+        $f = Join-Path $global:LogDir ('Consumo_' + $env:COMPUTERNAME + '_' + (Get-Date -Format 'yyyy-MM-dd_HH-mm') + '.html')
+        Write-Host '  No uses el equipo durante el analisis.' -ForegroundColor Yellow
+        Invoke-Live 'Analizar el consumo de energia (60 segundos)' 'powercfg.exe' ('/energy /output "' + $f + '" /duration 60')
+        if (Test-Path -LiteralPath $f) { Add-EnergyFile 'Diagnostico de consumo de energia' $f; $made += $f; Write-Host ('  Diagnostico de consumo: ' + $f) -ForegroundColor Green }
+    }
+    if ($want -contains '3' -and -not (Test-Cancel)) {
+        if (-not $global:IsWin81) { Show-NotSupported 'El estudio de suspension' }
+        elseif (-not (Test-ModernStandby)) { Write-Host '  Este equipo no usa "espera moderna", asi que Windows no hace estudio de suspension.' -ForegroundColor DarkGray; Write-Host '  Para ver que lo despierta o no lo deja suspender, usa la opcion 61.' -ForegroundColor DarkGray }
+        elseif ($global:DryRun) { Write-Host '  [SIM] powercfg /sleepstudy' -ForegroundColor DarkYellow }
+        else {
+            $f = Join-Path $global:LogDir ('Suspension_' + $env:COMPUTERNAME + '_' + (Get-Date -Format 'yyyy-MM-dd_HH-mm') + '.html')
+            $null = & powercfg.exe /sleepstudy /output $f /duration 7 2>&1
+            if (Test-Path -LiteralPath $f) { Add-EnergyFile 'Estudio de suspension (7 dias)' $f; $made += $f; Write-Host ('  Estudio de suspension: ' + $f) -ForegroundColor Green }
+            else { Write-Host '  Windows no pudo crear el estudio de suspension.' -ForegroundColor Yellow }
+        }
+    }
+    foreach ($f in $made) { Write-Log ('Informe de energia: ' + $f) }
+    if ($made.Count -gt 0) {
+        Write-Host '  Los informes quedan enlazados en el informe de la opcion 3.' -ForegroundColor DarkGray
+        if (Confirm-Action 'Abrir los informes en el navegador?' $true) { foreach ($f in $made) { try { Start-Process $f } catch {} } }
+    }
+}
+
+# =====================================================================
+#   HISTORIAL: cada analisis se guarda y se compara con el anterior
+# =====================================================================
+$global:HistDir = Join-Path $env:ProgramData 'MGToolkit\Historial'
+
+function New-HistorySnapshot([int]$score, [string]$label, $rel) {
+    $checks = @($global:Checks | ForEach-Object { New-Object PSObject -Property @{ Categoria = [string]$_.Categoria; Elemento = [string]$_.Elemento; Estado = [string]$_.Estado; Tipo = [string]$_.Tipo; Detalle = [string]$_.Detalle } })
+    $ram = Get-RamStatus
+    $ini = -1; try { $ini = @(Get-StartupEntries | Where-Object { $_.Estado -eq 'Activo' }).Count } catch {}
+    $relV = $null; if ($rel -and $rel.Ok) { $relV = $rel.Current }
+    return @{ Fecha = (Get-Date); Equipo = $env:COMPUTERNAME; Puntuacion = $score; Etiqueta = $label; Version = $global:AppVer; Checks = $checks
+        LibreGB = [math]::Round((Get-FreeBytes) / 1GB, 1); RamLibre = $ram.Libre; RamTotal = $ram.Total; Inicio = $ini; Confiabilidad = $relV
+        Bench = $global:Results['Bench']; Mantenimiento = [bool]$global:Results.ContainsKey('Inicio') }
+}
+
+function Save-HistorySnapshot($snap) {
+    try {
+        if (-not (Test-Path -LiteralPath $global:HistDir)) { New-Item -ItemType Directory -Path $global:HistDir -Force | Out-Null }
+        $f = Join-Path $global:HistDir ($snap.Fecha.ToString('yyyy-MM-dd_HH-mm-ss') + '.xml')
+        $snap | Export-Clixml -Path $f
+        @(Get-ChildItem -LiteralPath $global:HistDir -Filter '*.xml' -ErrorAction SilentlyContinue | Sort-Object Name -Descending | Select-Object -Skip 60) | ForEach-Object { Remove-Item -LiteralPath $_.FullName -Force -ErrorAction SilentlyContinue }
+        Write-Log ('Historial guardado: ' + $f)
+    } catch { Write-Log ('[AVISO] No se pudo guardar el historial: ' + $_.Exception.Message) }
+}
+
+function Get-HistorySnapshots {
+    $list = New-Object System.Collections.ArrayList
+    foreach ($f in @(Get-ChildItem -LiteralPath $global:HistDir -Filter '*.xml' -ErrorAction SilentlyContinue | Sort-Object Name)) {
+        try { $s = Import-Clixml -Path $f.FullName; if ([string]$s.Equipo -eq $env:COMPUTERNAME) { [void]$list.Add($s) } } catch {}
+    }
+    return ,$list
+}
+
+function Compare-Snapshots($old, $new) {
+    $o = @{}; foreach ($c in @($old.Checks)) { $o[[string]$c.Categoria + '|' + [string]$c.Elemento] = $c }
+    $n = @{}; foreach ($c in @($new.Checks)) { $n[[string]$c.Categoria + '|' + [string]$c.Elemento] = $c }
+    $bad = @('CRITICO', 'ATENCION')
+    $fixed = @(); $newp = @(); $worse = @()
+    foreach ($k in $o.Keys) {
+        $oc = $o[$k]
+        if ($bad -contains [string]$oc.Estado) { $nc = $n[$k]; if (-not $nc -or -not ($bad -contains [string]$nc.Estado)) { $fixed += $oc } }
+    }
+    foreach ($k in $n.Keys) {
+        $nc = $n[$k]
+        if ($bad -contains [string]$nc.Estado) {
+            $oc = $o[$k]
+            if (-not $oc -or -not ($bad -contains [string]$oc.Estado)) { $newp += $nc }
+            elseif ((Get-SevRank $nc.Estado) -lt (Get-SevRank $oc.Estado)) { $worse += $nc }
+        }
+    }
+    return (New-Object PSObject -Property @{ Old = $old; New = $new; Fixed = $fixed; NewProblems = $newp; Worse = $worse; Delta = ([int]$new.Puntuacion - [int]$old.Puntuacion) })
+}
+
+function Show-Comparison($cmp) {
+    $a = $cmp.Old; $b = $cmp.New
+    Write-Host ''
+    Write-Host ('  Del ' + $a.Fecha.ToString('dd/MM/yyyy HH:mm') + ' al ' + $b.Fecha.ToString('dd/MM/yyyy HH:mm')) -ForegroundColor Cyan
+    $rows = @(
+        @{ N = 'Estado de Windows (0-100)'; A = [string]$a.Puntuacion; D = [string]$b.Puntuacion; M = (Compare-Num $a.Puntuacion $b.Puntuacion $true) },
+        @{ N = ('Espacio libre en ' + $env:SystemDrive); A = ([string]$a.LibreGB + ' GB'); D = ([string]$b.LibreGB + ' GB'); M = (Compare-Num $a.LibreGB $b.LibreGB $true 0.5) },
+        @{ N = 'RAM libre'; A = ([string]$a.RamLibre + ' GB'); D = ([string]$b.RamLibre + ' GB'); M = (Compare-Num $a.RamLibre $b.RamLibre $true 0.2) })
+    if ([int]$a.Inicio -ge 0 -and [int]$b.Inicio -ge 0) { $rows += @{ N = 'Programas al iniciar Windows'; A = [string]$a.Inicio; D = [string]$b.Inicio; M = (Compare-Num $a.Inicio $b.Inicio $false) } }
+    if ($null -ne $a.Confiabilidad -and $null -ne $b.Confiabilidad) { $rows += @{ N = 'Indice de confiabilidad (0-10)'; A = [string]$a.Confiabilidad; D = [string]$b.Confiabilidad; M = (Compare-Num $a.Confiabilidad $b.Confiabilidad $true 0.2) } }
+    if ($a.Bench -and $b.Bench) { $rows += @{ N = 'Indice MG de rendimiento'; A = [string]$a.Bench.Indice; D = [string]$b.Bench.Indice; M = (Compare-Num $a.Bench.Indice $b.Bench.Indice $true 20) } }
+    Write-BeforeAfter $rows
+    if (@($cmp.Fixed).Count -gt 0) { Write-Host '  Se arreglo:' -ForegroundColor Green; foreach ($c in $cmp.Fixed) { Write-Host ('   + ' + $c.Elemento + ' (' + $c.Categoria + ')') -ForegroundColor Green } }
+    if (@($cmp.NewProblems).Count -gt 0) { Write-Host '  Problemas nuevos:' -ForegroundColor Yellow; foreach ($c in $cmp.NewProblems) { Write-Host ('   - ' + $c.Elemento + ': ' + $c.Detalle) -ForegroundColor Yellow } }
+    if (@($cmp.Worse).Count -gt 0) { Write-Host '  Empeoro:' -ForegroundColor Red; foreach ($c in $cmp.Worse) { Write-Host ('   - ' + $c.Elemento + ': ' + $c.Detalle) -ForegroundColor Red } }
+    if (@($cmp.Fixed).Count + @($cmp.NewProblems).Count + @($cmp.Worse).Count -eq 0) { Write-Host '  Sin cambios en los problemas encontrados.' -ForegroundColor DarkGray }
+}
+
+function T-History {
+    Write-Section 'Historial de analisis de este equipo'
+    $h = Get-HistorySnapshots
+    if ($h.Count -eq 0) { Write-Host '  Todavia no hay analisis guardados. Usa la opcion 3 (Solo revisar) y vuelve aqui.' -ForegroundColor Yellow; return }
+    for ($i = 0; $i -lt $h.Count; $i++) {
+        $s = $h[$i]
+        $crit = @($s.Checks | Where-Object { $_.Tipo -eq 'Arreglable' -and $_.Estado -eq 'CRITICO' }).Count
+        $warn = @($s.Checks | Where-Object { $_.Tipo -eq 'Arreglable' -and $_.Estado -eq 'ATENCION' }).Count
+        $col = 'Green'; if ([int]$s.Puntuacion -lt 90) { $col = 'Yellow' }; if ([int]$s.Puntuacion -lt 50) { $col = 'Red' }
+        $kind = 'revision'; if ($s.Mantenimiento) { $kind = 'mantenimiento' }
+        Write-Host ('   {0,2}. {1}  ' -f ($i + 1), $s.Fecha.ToString('dd/MM/yyyy HH:mm')) -NoNewline
+        Write-Host ((Get-Bar ([int]$s.Puntuacion) 20) + (' {0,3}/100 ' -f [int]$s.Puntuacion)) -NoNewline -ForegroundColor $col
+        Write-Host ('  {0} critico(s), {1} atencion  ({2})' -f $crit, $warn, $kind) -ForegroundColor DarkGray
+    }
+    if ($h.Count -lt 2) { Write-Host ''; Write-Host '  Con un segundo analisis podras ver que mejoro y que empeoro.' -ForegroundColor DarkGray; return }
+    $sel = Read-Host ('  Comparar dos analisis: escribe dos numeros (ej: 1,' + $h.Count + '). ENTER = el anterior con el ultimo')
+    $i1 = $h.Count - 2; $i2 = $h.Count - 1
+    $nums = @($sel -split '[,\s]+' | Where-Object { $_ -match '^\d+$' } | ForEach-Object { [int]$_ - 1 } | Where-Object { $_ -ge 0 -and $_ -lt $h.Count })
+    if ($nums.Count -ge 2) { $i1 = [math]::Min($nums[0], $nums[1]); $i2 = [math]::Max($nums[0], $nums[1]) }
+    Show-Comparison (Compare-Snapshots $h[$i1] $h[$i2])
+}
+
+
+# =====================================================================
+#   PRIVACIDAD: telemetria, anuncios, Bing, Copilot, widgets y molestias
+#   Cada cambio guarda antes el valor original (HKLM\SOFTWARE\MGToolkit\Respaldo)
+#   y la opcion 17 lo deja exactamente como estaba.
+# =====================================================================
+$global:RegBackupRoot = [Microsoft.Win32.Registry]::LocalMachine
+$global:RegBackupSub  = 'SOFTWARE\MGToolkit\Respaldo'
+$global:PrivNeedExplorer = $false
+
+function Open-BackupKey([bool]$write) {
+    if ($write) { return $global:RegBackupRoot.CreateSubKey($global:RegBackupSub) }
+    return $global:RegBackupRoot.OpenSubKey($global:RegBackupSub, $false)
+}
+
+# Guarda un valor de respaldo solo la primera vez (asi siempre queda el original de fabrica)
+function Save-BackupValue([string]$id, [string]$orig) {
+    $k = Open-BackupKey $true
+    try { if ($null -eq $k.GetValue($id)) { $k.SetValue($id, $orig) } } finally { $k.Close() }
+}
+
+function Save-RegOriginal([string]$path, [string]$name) {
+    $orig = '<NO-EXISTIA>'
+    try {
+        $k = Get-Item -Path $path -ErrorAction Stop
+        if (@($k.GetValueNames()) -contains $name) {
+            $kind = [string]$k.GetValueKind($name)
+            $val = $k.GetValue($name, $null, [Microsoft.Win32.RegistryValueOptions]::DoNotExpandEnvironmentNames)
+            if ($val -is [byte[]]) { $data = [BitConverter]::ToString($val) }
+            elseif ($val -is [string[]]) { $data = $val -join [string][char]0x1F }
+            else { $data = [string]$val }
+            $orig = $kind + ':' + $data
+        }
+    } catch {}
+    Save-BackupValue ($path + '|' + $name) $orig
+}
+
+function Set-RegTracked([string]$path, [string]$name, $value, [string]$type = 'DWord') {
+    Save-RegOriginal $path $name
+    Set-Reg $path $name $value $type
+}
+
+function Disable-TaskTracked([string]$full) {
+    $q = @(schtasks.exe /Query /TN $full /FO CSV /NH 2>$null)
+    if ($LASTEXITCODE -ne 0 -or $q.Count -eq 0) { $global:LASTEXITCODE = 0; return }
+    if (([string]$q[0]) -match '(?i)disabled|deshabilitad') { return }
+    Step ('Desactivar tarea: ' + (Split-Path -Path $full -Leaf)) { Save-BackupValue ('TAREA|' + $full) 'Habilitada'; schtasks.exe /Change /TN $full /Disable | Out-Null }
+}
+
+function Disable-ServiceTracked([string]$name) {
+    if (-not (Get-Service -Name $name -ErrorAction SilentlyContinue)) { return }
+    $mode = Get-SvcStartMode $name
+    if ($mode -eq 'Disabled') { return }
+    Step ('Desactivar servicio ' + $name) { Save-BackupValue ('SERVICIO|' + $name) $mode; Stop-Service -Name $name -Force -ErrorAction SilentlyContinue; Set-Service -Name $name -StartupType Disabled -ErrorAction Stop }
+}
+
+function Restore-TrackedChanges {
+    $k = Open-BackupKey $false
+    if (-not $k) { Write-Host '  No hay cambios de privacidad guardados para deshacer.' -ForegroundColor DarkGray; return }
+    $items = @()
+    foreach ($id in @($k.GetValueNames())) { $items += (New-Object PSObject -Property @{ Id = $id; Orig = [string]$k.GetValue($id) }) }
+    $k.Close()
+    if ($items.Count -eq 0) { Write-Host '  No hay cambios de privacidad guardados para deshacer.' -ForegroundColor DarkGray; return }
+    Write-Host ('  Restaurando ' + $items.Count + ' ajuste(s) de privacidad a su valor original...')
+    $ok = 0
+    foreach ($it in $items) {
+        $id = $it.Id; $orig = $it.Orig
+        if ($global:DryRun) { Write-Host ('  [SIM] Restaurar ' + $id) -ForegroundColor DarkYellow; continue }
+        try {
+            if ($id.StartsWith('TAREA|')) { $null = schtasks.exe /Change /TN $id.Substring(6) /Enable 2>&1 }
+            elseif ($id.StartsWith('SERVICIO|')) { Set-Service -Name $id.Substring(9) -StartupType $orig -ErrorAction Stop }
+            else {
+                $i = $id.LastIndexOf('|'); $path = $id.Substring(0, $i); $name = $id.Substring($i + 1)
+                if ($orig -eq '<NO-EXISTIA>') { Remove-ItemProperty -Path $path -Name $name -ErrorAction SilentlyContinue }
+                else {
+                    $j = $orig.IndexOf(':'); $kind = $orig.Substring(0, $j); $data = $orig.Substring($j + 1)
+                    switch ($kind) {
+                        'DWord'        { Set-Reg $path $name ([int]$data) 'DWord' }
+                        'QWord'        { Set-Reg $path $name ([int64]$data) 'QWord' }
+                        'Binary'       { $bytes = [byte[]]@(); if ($data) { $bytes = [byte[]]@($data.Split('-') | ForEach-Object { [Convert]::ToByte($_, 16) }) }; Set-Reg $path $name $bytes 'Binary' }
+                        'MultiString'  { Set-Reg $path $name ([string[]]$data.Split([char]0x1F)) 'MultiString' }
+                        'ExpandString' { Set-Reg $path $name $data 'ExpandString' }
+                        default        { Set-Reg $path $name $data 'String' }
+                    }
+                }
+            }
+            $w = Open-BackupKey $true; try { $w.DeleteValue($id, $false) } finally { $w.Close() }
+            $ok++
+        } catch { $global:Warnings++; Write-Log ('[AVISO] No se pudo restaurar ' + $id + ': ' + $_.Exception.Message) }
+    }
+    if (-not $global:DryRun) {
+        Write-Host ('  -> ' + $ok + ' de ' + $items.Count + ' ajuste(s) restaurados.') -ForegroundColor Green
+        Write-Log ('[OK] Privacidad restaurada: ' + $ok + ' de ' + $items.Count)
+        Add-Result 'OK' 'Restaurar ajustes de privacidad' ([string]$ok + ' ajustes')
+        $global:PrivNeedExplorer = $true
+    }
+}
+
+# ---------- Grupos ----------
+function Invoke-PrivTelemetry {
+    Write-Section 'Telemetria y recoleccion de datos'
+    foreach ($s in @('DiagTrack', 'dmwappushservice')) { Disable-ServiceTracked $s }
+    Step 'Telemetria de Windows al minimo y sin encuestas de opinion' {
+        Set-RegTracked 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\DataCollection' 'AllowTelemetry' 0
+        Set-RegTracked 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\DataCollection' 'AllowTelemetry' 0
+        Set-RegTracked 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\DataCollection' 'DoNotShowFeedbackNotifications' 1
+        Set-RegTracked 'HKCU:\Software\Microsoft\Siuf\Rules' 'NumberOfSIUFInPeriod' 0
+    }
+    Step 'Programa de mejora de la experiencia del cliente' {
+        Set-RegTracked 'HKLM:\SOFTWARE\Policies\Microsoft\SQMClient\Windows' 'CEIPEnable' 0
+        Set-RegTracked 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\AppCompat' 'AITEnable' 0
+    }
+    if ($global:IsWin10) {
+        Step 'Anuncios personalizados con los datos de diagnostico' {
+            Set-RegTracked 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Privacy' 'TailoredExperiencesWithDiagnosticDataEnabled' 0
+            Set-RegTracked 'HKCU:\Software\Policies\Microsoft\Windows\CloudContent' 'DisableTailoredExperiencesWithDiagnosticData' 1
+        }
+        Step 'No enviar el historial de actividad a Microsoft' {
+            $sys = 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\System'
+            Set-RegTracked $sys 'EnableActivityFeed' 0; Set-RegTracked $sys 'PublishUserActivities' 0; Set-RegTracked $sys 'UploadUserActivities' 0
+        }
+        Step 'No enviar lo que se escribe con el teclado o a mano' {
+            Set-RegTracked 'HKCU:\Software\Microsoft\InputPersonalization' 'RestrictImplicitInkCollection' 1
+            Set-RegTracked 'HKCU:\Software\Microsoft\InputPersonalization' 'RestrictImplicitTextCollection' 1
+            Set-RegTracked 'HKCU:\Software\Microsoft\InputPersonalization\TrainedDataStore' 'HarvestContacts' 0
+            Set-RegTracked 'HKCU:\Software\Microsoft\Personalization\Settings' 'AcceptedPrivacyPolicy' 0
+        }
+    }
+    foreach ($t in @('\Microsoft\Windows\Application Experience\Microsoft Compatibility Appraiser', '\Microsoft\Windows\Application Experience\ProgramDataUpdater',
+                     '\Microsoft\Windows\Customer Experience Improvement Program\Consolidator', '\Microsoft\Windows\Customer Experience Improvement Program\UsbCeip',
+                     '\Microsoft\Windows\Customer Experience Improvement Program\KernelCeipTask', '\Microsoft\Windows\DiskDiagnostic\Microsoft-Windows-DiskDiagnosticDataCollector',
+                     '\Microsoft\Windows\Feedback\Siuf\DmClient', '\Microsoft\Windows\Feedback\Siuf\DmClientOnScenarioDownload', '\Microsoft\Windows\Autochk\Proxy')) {
+        if (Test-Cancel) { return }
+        Disable-TaskTracked $t
+    }
+}
+
+function Invoke-PrivAds {
+    Write-Section 'Anuncios, sugerencias y apps que se instalan solas'
+    if (-not $global:IsWin8) { Write-Host '  Windows 7 no muestra estos anuncios: no hay nada que quitar.' -ForegroundColor DarkGray; return }
+    Step 'Consejos, sugerencias y anuncios en Inicio, Configuracion y pantalla de bloqueo' {
+        $cdm = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\ContentDeliveryManager'
+        foreach ($v in @('OemPreInstalledAppsEnabled', 'PreInstalledAppsEnabled', 'PreInstalledAppsEverEnabled', 'SilentInstalledAppsEnabled', 'SoftLandingEnabled',
+                         'SystemPaneSuggestionsEnabled', 'RotatingLockScreenOverlayEnabled', 'SubscribedContent-310093Enabled', 'SubscribedContent-314563Enabled',
+                         'SubscribedContent-338387Enabled', 'SubscribedContent-338388Enabled', 'SubscribedContent-338389Enabled', 'SubscribedContent-338393Enabled',
+                         'SubscribedContent-353694Enabled', 'SubscribedContent-353696Enabled', 'SubscribedContent-353698Enabled')) { Set-RegTracked $cdm $v 0 }
+    }
+    Step 'Bloquear juegos y apps promocionadas que Windows instala solo' {
+        $cc = 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\CloudContent'
+        Set-RegTracked $cc 'DisableWindowsConsumerFeatures' 1; Set-RegTracked $cc 'DisableSoftLanding' 1; Set-RegTracked $cc 'DisableCloudOptimizedContent' 1
+    }
+    Step 'Desactivar el identificador de publicidad' {
+        Set-RegTracked 'HKCU:\Software\Microsoft\Windows\CurrentVersion\AdvertisingInfo' 'Enabled' 0
+        Set-RegTracked 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\AdvertisingInfo' 'DisabledByGroupPolicy' 1
+    }
+    if ($global:IsWin10) {
+        Step 'Quitar anuncios de OneDrive y Microsoft 365 en el Explorador y en Inicio' {
+            $adv = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced'
+            Set-RegTracked $adv 'ShowSyncProviderNotifications' 0; Set-RegTracked $adv 'Start_IrisRecommendations' 0; Set-RegTracked $adv 'Start_AccountNotifications' 0
+        }
+        Step 'Quitar la pantalla "Terminemos de configurar el dispositivo" y los avisos de sugerencias' {
+            Set-RegTracked 'HKCU:\Software\Microsoft\Windows\CurrentVersion\UserProfileEngagement' 'ScoobeSystemSettingEnabled' 0
+            Set-RegTracked 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Notifications\Settings\Windows.SystemToast.Suggested' 'Enabled' 0
+        }
+        Step 'Que las paginas web no lean la lista de idiomas del equipo' { Set-RegTracked 'HKCU:\Control Panel\International\User Profile' 'HttpAcceptLanguageOptOut' 1 }
+    }
+    $global:PrivNeedExplorer = $true
+}
+
+function Invoke-PrivSearch {
+    Write-Section 'Busqueda web (Bing) en el menu Inicio'
+    if (-not $global:IsWin10) { Write-Host '  Esta version de Windows no busca en Bing desde el menu Inicio.' -ForegroundColor DarkGray; return }
+    Step 'Buscar solo en el equipo (sin resultados de Bing)' {
+        Set-RegTracked 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Search' 'BingSearchEnabled' 0
+        Set-RegTracked 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Search' 'CortanaConsent' 0
+        Set-RegTracked 'HKCU:\Software\Policies\Microsoft\Windows\Explorer' 'DisableSearchBoxSuggestions' 1
+        $ws = 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\Windows Search'
+        Set-RegTracked $ws 'AllowCortana' 0; Set-RegTracked $ws 'DisableWebSearch' 1; Set-RegTracked $ws 'ConnectedSearchUseWeb' 0
+    }
+    Step 'Quitar los dibujos y noticias de la lupa de busqueda' {
+        Set-RegTracked 'HKCU:\Software\Microsoft\Windows\CurrentVersion\SearchSettings' 'IsDynamicSearchBoxEnabled' 0
+        Set-RegTracked 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\Windows Search' 'EnableDynamicContentInWSB' 0
+    }
+    $global:PrivNeedExplorer = $true
+}
+
+function Invoke-PrivAI {
+    Write-Section 'Copilot y Recall'
+    if ($global:WinBuild -lt 19041) { Write-Host '  Copilot y Recall no existen en esta version de Windows.' -ForegroundColor DarkGray; return }
+    Step 'Desactivar Copilot de Windows' {
+        Set-RegTracked 'HKCU:\Software\Policies\Microsoft\Windows\WindowsCopilot' 'TurnOffWindowsCopilot' 1
+        Set-RegTracked 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\WindowsCopilot' 'TurnOffWindowsCopilot' 1
+        Set-RegTracked 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced' 'ShowCopilotButton' 0
+    }
+    Step 'Desactivar Recall (guarda capturas de todo lo que se ve en pantalla)' {
+        Set-RegTracked 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\WindowsAI' 'DisableAIDataAnalysis' 1
+        Set-RegTracked 'HKCU:\Software\Policies\Microsoft\Windows\WindowsAI' 'DisableAIDataAnalysis' 1
+        Set-RegTracked 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\WindowsAI' 'AllowRecallEnablement' 0
+    }
+    $pk = @(); try { $pk = @(Get-AppxPackage -AllUsers -Name 'Microsoft.Copilot' -ErrorAction Stop) } catch {}
+    if ($pk.Count -gt 0) { Write-Host '  La app de Copilot sigue instalada: se quita con la opcion 9 (apps basura).' -ForegroundColor DarkGray }
+    $global:PrivNeedExplorer = $true
+}
+
+function Invoke-PrivTaskbar {
+    Write-Section 'Widgets, noticias y chat de la barra de tareas'
+    if (-not $global:IsWin10) { Write-Host '  Esta version de Windows no tiene widgets ni noticias en la barra de tareas.' -ForegroundColor DarkGray; return }
+    Step 'Desactivar Widgets y "Noticias e intereses"' {
+        Set-RegTracked 'HKLM:\SOFTWARE\Policies\Microsoft\Dsh' 'AllowNewsAndInterests' 0
+        Set-RegTracked 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\Windows Feeds' 'EnableFeeds' 0
+    }
+    Step 'Quitar los botones de Chat y "Reunirse ahora"' {
+        Set-RegTracked 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\Windows Chat' 'ChatIcon' 3
+        Set-RegTracked 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Policies\Explorer' 'HideSCAMeetNow' 1
+        try { Set-RegTracked 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced' 'TaskbarMn' 0 } catch {}
+    }
+    $global:PrivNeedExplorer = $true
+}
+
+function Invoke-PrivGameDVR {
+    Write-Section 'Grabacion de juegos en segundo plano'
+    if (-not $global:IsWin10) { Write-Host '  Esta version de Windows no graba juegos en segundo plano.' -ForegroundColor DarkGray; return }
+    Step 'Desactivar la grabacion en segundo plano (Game DVR)' {
+        Set-RegTracked 'HKCU:\System\GameConfigStore' 'GameDVR_Enabled' 0
+        Set-RegTracked 'HKCU:\Software\Microsoft\Windows\CurrentVersion\GameDVR' 'AppCaptureEnabled' 0
+        Set-RegTracked 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\GameDVR' 'AllowGameDVR' 0
+    }
+    Write-Host '  El Modo Juego sigue activo: solo se apaga la grabacion que gasta procesador y disco.' -ForegroundColor DarkGray
+}
+
+function Invoke-PrivEdge {
+    Write-Section 'Microsoft Edge: segundo plano y sugerencias'
+    $e = 'HKLM:\SOFTWARE\Policies\Microsoft\Edge'
+    Step 'Que Edge no quede abierto en segundo plano ni arranque con Windows' { Set-RegTracked $e 'StartupBoostEnabled' 0; Set-RegTracked $e 'BackgroundModeEnabled' 0 }
+    Step 'Quitar compras, recomendaciones, barra lateral y envio de datos de Edge' {
+        Set-RegTracked $e 'EdgeShoppingAssistantEnabled' 0; Set-RegTracked $e 'ShowRecommendationsEnabled' 0; Set-RegTracked $e 'HubsSidebarEnabled' 0
+        Set-RegTracked $e 'PersonalizationReportingEnabled' 0; Set-RegTracked $e 'DiagnosticData' 0; Set-RegTracked $e 'UserFeedbackAllowed' 0
+    }
+    Write-Host '  Edge mostrara "Tu organizacion administra el explorador": es normal, asi aplica estos ajustes.' -ForegroundColor DarkGray
+}
+
+function Invoke-PrivKeys {
+    Write-Section 'Avisos del teclado y extensiones de archivo'
+    $sk = [string](Get-ItemProperty 'HKCU:\Control Panel\Accessibility\StickyKeys' -Name Flags -ErrorAction SilentlyContinue).Flags
+    if ($sk -and ([int]$sk -band 1)) { Write-Host '  Las Teclas especiales estan en uso en este equipo: no se tocan.' -ForegroundColor DarkGray }
+    else {
+        Step 'Quitar el aviso de Teclas especiales al pulsar Shift 5 veces' {
+            Set-RegTracked 'HKCU:\Control Panel\Accessibility\StickyKeys' 'Flags' '506' 'String'
+            Set-RegTracked 'HKCU:\Control Panel\Accessibility\Keyboard Response' 'Flags' '122' 'String'
+            Set-RegTracked 'HKCU:\Control Panel\Accessibility\ToggleKeys' 'Flags' '58' 'String'
+        }
+    }
+    Step 'Mostrar la extension de los archivos (deja ver virus disfrazados, como foto.jpg.exe)' { Set-RegTracked 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced' 'HideFileExt' 0 }
+    $global:PrivNeedExplorer = $true
+}
+
+# Auto = $true: se aplica tambien en los modos automaticos (opciones 1, 2 y 100)
+$global:PrivacyGroups = @(
+    @{ N = 'Telemetria y recoleccion de datos';                   A = { Invoke-PrivTelemetry }; Auto = $true;  P = 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\DataCollection'; V = 'AllowTelemetry'; X = '0' },
+    @{ N = 'Anuncios, sugerencias y apps que se instalan solas';  A = { Invoke-PrivAds };       Auto = $true;  P = 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\CloudContent'; V = 'DisableWindowsConsumerFeatures'; X = '1' },
+    @{ N = 'Busqueda web (Bing) en el menu Inicio';               A = { Invoke-PrivSearch };    Auto = $true;  P = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Search'; V = 'BingSearchEnabled'; X = '0' },
+    @{ N = 'Copilot y Recall';                                    A = { Invoke-PrivAI };        Auto = $true;  P = 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\WindowsAI'; V = 'DisableAIDataAnalysis'; X = '1' },
+    @{ N = 'Widgets, noticias y chat de la barra de tareas';      A = { Invoke-PrivTaskbar };   Auto = $true;  P = 'HKLM:\SOFTWARE\Policies\Microsoft\Dsh'; V = 'AllowNewsAndInterests'; X = '0' },
+    @{ N = 'Grabacion de juegos en segundo plano';                A = { Invoke-PrivGameDVR };   Auto = $true;  P = 'HKCU:\System\GameConfigStore'; V = 'GameDVR_Enabled'; X = '0' },
+    @{ N = 'Microsoft Edge: segundo plano y sugerencias';         A = { Invoke-PrivEdge };      Auto = $false; P = 'HKLM:\SOFTWARE\Policies\Microsoft\Edge'; V = 'StartupBoostEnabled'; X = '0' },
+    @{ N = 'Avisos del teclado y extensiones de archivo';         A = { Invoke-PrivKeys };      Auto = $true;  P = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced'; V = 'HideFileExt'; X = '0' }
+)
+
+function Test-PrivApplied($g) {
+    try { return ([string](Get-ItemProperty -Path $g.P -Name $g.V -ErrorAction Stop).($g.V) -eq $g.X) } catch { return $false }
+}
+
+function Complete-Privacy {
+    if ($global:PrivNeedExplorer -and -not $global:Auto -and -not $global:DryRun) {
+        if (Confirm-Action 'Reiniciar el Explorador para ver los cambios en la barra de tareas y el menu Inicio? (la pantalla parpadea)' $true) { M2-Explorer }
+        else { Write-Host '  Los cambios se veran al cerrar sesion o reiniciar.' -ForegroundColor DarkGray }
+    }
+    $global:PrivNeedExplorer = $false
+}
+
+# Version automatica (la usan las opciones 1, 2, 100 y Opciones avanzadas)
+function M4-Telemetry {
+    foreach ($g in $global:PrivacyGroups) { if (Test-Cancel) { return }; if ($g.Auto) { & $g.A } }
+    Complete-Privacy
+}
+
+# Opcion 15: el tecnico elige que quitar y ve que ya esta aplicado
+function T-Privacy {
+    Write-Section 'Quitar telemetria, anuncios y molestias de Windows'
+    for ($i = 0; $i -lt $global:PrivacyGroups.Count; $i++) {
+        $g = $global:PrivacyGroups[$i]
+        Write-Host ('   {0}. {1,-54}' -f ($i + 1), $g.N) -NoNewline
+        if (Test-PrivApplied $g) { Write-Host 'ya aplicado' -ForegroundColor Green } else { Write-Host 'activo en Windows' -ForegroundColor Yellow }
+    }
+    Write-Host '   T. Todo lo anterior'
+    Write-Host ''
+    Write-Host '  No toca el antivirus, Windows Update, la Tienda ni el informe de errores. Todo se deshace con la opcion 17.' -ForegroundColor DarkGray
+    $idx = Get-Selection (Read-Host '  Numeros a quitar (ej: 1,2,4), T = todo, ENTER = volver') $global:PrivacyGroups.Count
+    if ($idx.Count -eq 0) { return }
+    foreach ($k in $idx) { if (Test-Cancel) { break }; & $global:PrivacyGroups[$k].A }
+    Complete-Privacy
+}
+
+
+# =====================================================================
+#   INFORME HTML v1.3 (un solo archivo, funciona sin internet)
+# =====================================================================
+function Get-ReportCss {
+    return @'
+:root{--bg:#eef1f4;--panel:#ffffff;--ink:#16202a;--muted:#566472;--line:#d8dee5;--soft:#f4f6f8;--accent:#0f6cbd;
+--crit:#b42324;--crit-dot:#dc3c3d;--crit-bg:#fdeceb;--warn:#7a5000;--warn-dot:#fbb315;--warn-bg:#fff4d6;--info:#0b5cad;--info-dot:#257de0;--info-bg:#e7f0fb;
+--ok:#15703f;--ok-dot:#0aac23;--ok-bg:#e3f4e8;--grid:#e7e7e7;--axis:#c2c2c2;--series:#257de0;--cell:#dfe4ea;color-scheme:light}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){--bg:#11161c;--panel:#192129;--ink:#e7ecf1;--muted:#9aa7b4;--line:#2b3540;--soft:#1e2731;--accent:#4ea1f3;
+--crit:#ff8a85;--crit-bg:#3a1c1d;--warn:#ffd36b;--warn-bg:#382b10;--info:#8cc2ff;--info-bg:#15283d;--ok:#6fd58a;--ok-bg:#15301f;--grid:#303030;--axis:#474747;--series:#338ced;--cell:#2c3742;color-scheme:dark}}
+:root[data-theme="dark"]{--bg:#11161c;--panel:#192129;--ink:#e7ecf1;--muted:#9aa7b4;--line:#2b3540;--soft:#1e2731;--accent:#4ea1f3;
+--crit:#ff8a85;--crit-bg:#3a1c1d;--warn:#ffd36b;--warn-bg:#382b10;--info:#8cc2ff;--info-bg:#15283d;--ok:#6fd58a;--ok-bg:#15301f;--grid:#303030;--axis:#474747;--series:#338ced;--cell:#2c3742;color-scheme:dark}
+*{box-sizing:border-box}
+html{scroll-behavior:smooth}
+body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.55 "Segoe UI Variable Text","Segoe UI",system-ui,-apple-system,sans-serif}
+h1,h2,h3,.num{font-family:Bahnschrift,"DIN Alternate","Segoe UI",sans-serif;font-weight:600;letter-spacing:0}
+a{color:var(--accent)}
+:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+.top{background:var(--panel);border-bottom:1px solid var(--line)}
+.top-in{max-width:1180px;margin:0 auto;padding:20px 20px 16px;display:flex;gap:16px;align-items:flex-start;justify-content:space-between;flex-wrap:wrap}
+.top h1{font-size:28px;line-height:1.15;margin:0 0 10px;font-stretch:semi-condensed;overflow-wrap:anywhere}
+.meta{display:flex;flex-wrap:wrap;gap:6px 22px;margin:0}
+.meta div{display:flex;gap:6px}.meta dt{color:var(--muted)}.meta dd{margin:0;font-weight:600}
+.acts{display:flex;gap:8px;flex-wrap:wrap}
+button,.btn{font:inherit;font-size:14px;color:var(--ink);background:var(--soft);border:1px solid var(--line);border-radius:6px;padding:7px 12px;cursor:pointer}
+button:hover{border-color:var(--muted)}
+.layout{max-width:1180px;margin:0 auto;padding:0 20px 40px;display:grid;grid-template-columns:190px minmax(0,1fr);gap:28px}
+.rail{position:sticky;top:0;align-self:start;padding:22px 0;display:flex;flex-direction:column;gap:2px}
+.rail a{color:var(--muted);text-decoration:none;padding:6px 10px;border-radius:6px;border-left:3px solid transparent}
+.rail a:hover{color:var(--ink);background:var(--soft)}
+main{min-width:0;padding-top:22px}
+section{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:20px 22px;margin:0 0 18px;scroll-margin-top:12px}
+section>h2{font-size:21px;margin:0 0 4px}
+.lead{color:var(--muted);margin:0 0 14px;max-width:70ch}
+h3{font-size:16px;margin:18px 0 8px}
+.hero{display:grid;grid-template-columns:auto 1fr;gap:10px 28px;align-items:center}
+.score{display:flex;align-items:baseline;gap:4px}
+.score .num{font-size:96px;line-height:.9;font-stretch:condensed;font-weight:700}
+.score .of{font-size:20px;color:var(--muted)}
+.s-ok .num{color:var(--ok)}.s-warn .num{color:var(--warn)}.s-crit .num{color:var(--crit)}
+.verdict .lbl{font-family:Bahnschrift,"Segoe UI",sans-serif;font-size:26px;margin:0 0 4px}
+.verdict p{margin:0 0 6px;max-width:62ch}
+.delta{font-weight:600}.delta.up{color:var(--ok)}.delta.down{color:var(--crit)}.delta.same{color:var(--muted)}
+.areas{grid-column:1/-1;display:grid;gap:8px;margin-top:14px;border-top:1px solid var(--line);padding-top:14px}
+.area{display:grid;grid-template-columns:minmax(140px,190px) 172px 1fr;gap:12px;align-items:center}
+.area .an{font-weight:600}
+.meter{display:flex;gap:3px}
+.meter i{display:block;width:14px;height:18px;border-radius:2px;background:var(--cell)}
+.m-ok i.on{background:var(--ok-dot)}.m-warn i.on{background:var(--warn-dot)}.m-crit i.on{background:var(--crit-dot)}.m-info i.on{background:var(--info-dot)}
+.area .ac{color:var(--muted);font-size:14px}
+.facts{grid-column:1/-1;display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,210px),1fr));gap:10px 22px;margin:14px 0 0;border-top:1px solid var(--line);padding-top:14px}
+.facts div{min-width:0}.facts dt{color:var(--muted);font-size:13px}.facts dd{margin:0;font-weight:600;overflow-wrap:anywhere}
+.st{display:inline-flex;align-items:center;gap:5px;font-size:12.5px;font-weight:700;padding:2px 9px 2px 6px;border-radius:999px;white-space:nowrap}
+.st b{display:inline-grid;place-items:center;width:16px;height:16px;border-radius:50%;font-size:11px;color:#fff}
+.st-CRITICO{background:var(--crit-bg);color:var(--crit)}.st-CRITICO b{background:var(--crit-dot)}
+.st-ATENCION{background:var(--warn-bg);color:var(--warn)}.st-ATENCION b{background:var(--warn-dot);color:#0b0b0b}
+.st-INFO{background:var(--info-bg);color:var(--info)}.st-INFO b{background:var(--info-dot)}
+.st-OK{background:var(--ok-bg);color:var(--ok)}.st-OK b{background:var(--ok-dot)}
+.st-ERROR{background:var(--crit-bg);color:var(--crit)}.st-ERROR b{background:var(--crit-dot)}
+.st-AVISO{background:var(--warn-bg);color:var(--warn)}.st-AVISO b{background:var(--warn-dot);color:#0b0b0b}
+.items{list-style:none;margin:0;padding:0}
+.items li{display:grid;grid-template-columns:112px minmax(0,1fr);gap:12px;padding:12px 0;border-top:1px solid var(--line)}
+.items li>.st{justify-self:start;align-self:start}
+.items li:first-child{border-top:0}
+.items p{margin:0}.it-t b{margin-right:6px}.cat{color:var(--muted);font-size:13px}
+.rec{color:var(--muted);margin-top:4px!important}
+.empty{background:var(--ok-bg);color:var(--ok);padding:12px 14px;border-radius:8px;font-weight:600;margin:0}
+.note{color:var(--muted);font-size:14px}
+details{border-top:1px solid var(--line)}
+details:first-of-type{border-top:0}
+summary{cursor:pointer;padding:12px 0;font-family:Bahnschrift,"Segoe UI",sans-serif;font-size:17px;font-weight:600}
+.kv{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,330px),1fr));gap:6px 28px;margin:0 0 12px}
+.kv div{display:grid;grid-template-columns:minmax(120px,42%) 1fr;gap:10px;padding:4px 0;border-bottom:1px dashed var(--line)}
+.kv dt{color:var(--muted)}.kv dd{margin:0;overflow-wrap:anywhere}
+.tw{overflow-x:auto;margin:0 0 14px}
+table{width:100%;border-collapse:collapse;font-size:14px}
+th,td{padding:7px 10px;border-bottom:1px solid var(--line);text-align:left;vertical-align:top}
+th{color:var(--muted);font-weight:600;background:var(--soft);white-space:nowrap}
+td.n{font-variant-numeric:tabular-nums;white-space:nowrap}
+caption{text-align:left;font-weight:600;padding:0 0 6px}
+.filters{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:0 0 12px}
+.filters button[aria-pressed="true"]{background:var(--ink);color:var(--panel);border-color:var(--ink)}
+.filters input{font:inherit;font-size:14px;padding:7px 10px;border:1px solid var(--line);border-radius:6px;background:var(--panel);color:var(--ink);min-width:220px;flex:1 1 220px;max-width:360px}
+#cuenta{color:var(--muted);font-size:14px}
+.chart{position:relative;margin:6px 0 4px}
+.chart svg{display:block;width:100%;height:auto;overflow:visible}
+.chart .grid{stroke:var(--grid);stroke-width:1}.chart .base{stroke:var(--axis);stroke-width:1}
+.chart text{fill:var(--muted);font-size:11px;font-family:"Segoe UI",sans-serif}
+.chart .line{fill:none;stroke:var(--series);stroke-width:2;stroke-linejoin:round;stroke-linecap:round}
+.chart .dot{fill:var(--series);stroke:var(--panel);stroke-width:2}
+.chart .cross{stroke:var(--muted);stroke-width:1;stroke-dasharray:3 3;opacity:0}
+.chart .tip{position:absolute;transform:translate(-50%,-100%);background:var(--ink);color:var(--panel);font-size:12.5px;padding:6px 9px;border-radius:6px;pointer-events:none;white-space:nowrap;line-height:1.35}
+.fails{display:grid;gap:2px;margin:2px 0 0 40px;font-size:11px;color:var(--muted)}
+.fails span{text-align:center;border-radius:3px;padding:1px 0}
+.fails .f1{background:var(--warn-bg);color:var(--warn);font-weight:700}.fails .f2{background:var(--crit-bg);color:var(--crit);font-weight:700}
+.legend{display:flex;flex-wrap:wrap;gap:14px;font-size:13px;color:var(--muted);margin:8px 0 0}
+.legend i{display:inline-block;width:10px;height:10px;border-radius:2px;margin-right:5px;vertical-align:-1px}
+.bars{display:grid;gap:10px}
+.bar{display:grid;grid-template-columns:minmax(170px,260px) 1fr auto;gap:12px;align-items:center}
+.bar .track{height:12px;background:var(--cell);border-radius:0 4px 4px 0;position:relative}
+.bar .fill{height:100%;background:var(--series);border-radius:0 4px 4px 0}
+.bar .ref{position:absolute;top:-4px;bottom:-4px;width:2px;background:var(--ink)}
+.bar .v{font-variant-numeric:tabular-nums;font-weight:600;white-space:nowrap}
+.bar small{display:block;color:var(--muted);font-weight:400}
+.bigidx{font-family:Bahnschrift,"Segoe UI",sans-serif;font-size:44px;font-weight:700;font-stretch:condensed;line-height:1}
+.cols{display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:4px 24px}
+.files a{display:block;padding:4px 0}
+.foot{color:var(--muted);font-size:13px;margin:10px 0 0}
+@media (max-width:860px){.layout{grid-template-columns:minmax(0,1fr);gap:0;padding:0 12px 32px}section{padding:16px}.rail{position:sticky;top:0;z-index:2;flex-direction:row;overflow-x:auto;background:var(--bg);padding:10px 0;gap:4px}
+.rail a{white-space:nowrap;border:1px solid var(--line);border-radius:999px;padding:5px 12px}.hero{grid-template-columns:minmax(0,1fr)}.area{grid-template-columns:minmax(0,1fr) 172px}.area .ac{grid-column:1/-1}
+.items li{grid-template-columns:minmax(0,1fr)}.score .num{font-size:76px}.bar{grid-template-columns:1fr}}
+@media (prefers-reduced-motion:reduce){html{scroll-behavior:auto}}
+@media print{body{background:#fff;color:#000}.rail,.acts,.filters{display:none}.layout{display:block;padding:0}section{border-color:#bbb}}
+'@
+}
+
+function Get-ReportJs {
+    return @'
+(function(){var d=document.documentElement;
+try{var t=localStorage.getItem('mgt-tema');if(t)d.setAttribute('data-theme',t)}catch(e){}
+var b=document.getElementById('tema');if(b)b.onclick=function(){var dark=d.getAttribute('data-theme')?d.getAttribute('data-theme')==='dark':matchMedia('(prefers-color-scheme: dark)').matches;var n=dark?'light':'dark';d.setAttribute('data-theme',n);try{localStorage.setItem('mgt-tema',n)}catch(e){}};
+var p=document.getElementById('imprimir');if(p)p.onclick=function(){Array.prototype.forEach.call(document.querySelectorAll('details'),function(x){x.open=true});Array.prototype.forEach.call(document.querySelectorAll('#diag tbody tr'),function(r){r.hidden=false});window.print()};
+var q=document.getElementById('buscar'),chips=document.querySelectorAll('[data-f]'),rows=document.querySelectorAll('#diag tbody tr'),f='all';
+function ap(){var s=(q&&q.value||'').toLowerCase(),n=0;Array.prototype.forEach.call(rows,function(r){var ok=(f==='all'||r.getAttribute('data-st')===f)&&(!s||r.textContent.toLowerCase().indexOf(s)>-1);r.hidden=!ok;if(ok)n++});var c=document.getElementById('cuenta');if(c)c.textContent=n+' de '+rows.length+' revisiones'}
+Array.prototype.forEach.call(chips,function(c){c.onclick=function(){f=c.getAttribute('data-f');Array.prototype.forEach.call(chips,function(x){x.setAttribute('aria-pressed',x===c?'true':'false')});ap()}});
+if(q)q.oninput=ap;ap();
+Array.prototype.forEach.call(document.querySelectorAll('.chart'),function(w){var svg=w.querySelector('svg'),tip=w.querySelector('.tip'),vl=svg.querySelector('.cross'),pts=[];try{pts=JSON.parse(w.getAttribute('data-pts')||'[]')}catch(e){}if(!pts.length)return;
+function show(e){var r=svg.getBoundingClientRect(),vb=svg.viewBox.baseVal,k=r.width/vb.width,x=(e.clientX-r.left)/k,best=pts[0];pts.forEach(function(p){if(Math.abs(p[0]-x)<Math.abs(best[0]-x))best=p});vl.setAttribute('x1',best[0]);vl.setAttribute('x2',best[0]);vl.style.opacity=1;tip.innerHTML=best[2];tip.hidden=false;tip.style.left=Math.min(Math.max(best[0]*k,70),r.width-70)+'px';tip.style.top=(best[1]*k-10)+'px'}
+svg.addEventListener('mousemove',show);svg.addEventListener('mouseleave',function(){vl.style.opacity=0;tip.hidden=true})});
+})();
+'@
+}
+
+# Etiqueta de estado: icono + texto (nunca solo color)
+function Get-HtmlStatus([string]$st) {
+    $ic = '&#10003;'; $tx = 'Bien'
+    switch ($st) {
+        'CRITICO'  { $ic = '&#10005;'; $tx = 'Cr&iacute;tico' }
+        'ATENCION' { $ic = '!'; $tx = 'Atenci&oacute;n' }
+        'INFO'     { $ic = 'i'; $tx = 'Info' }
+        'ERROR'    { $ic = '&#10005;'; $tx = 'Error' }
+        'AVISO'    { $ic = '!'; $tx = 'Aviso' }
+    }
+    return '<span class="st st-' + $st + '"><b aria-hidden="true">' + $ic + '</b>' + $tx + '</span>'
+}
+
+function Get-HtmlSection([string]$id, [string]$title, [string]$lead, [string]$content) {
+    $l = ''; if ($lead) { $l = '<p class="lead">' + $lead + '</p>' }
+    return '<section id="' + $id + '"><h2>' + $title + '</h2>' + $l + $content + '</section>'
+}
+
+function Get-HtmlItems([array]$list) {
+    $sb = New-Object Text.StringBuilder
+    [void]$sb.Append('<ul class="items">')
+    foreach ($c in $list) {
+        $rec = ''; if ($c.Recomendacion) { $rec = '<p class="rec">' + (Enc-Html $c.Recomendacion) + '</p>' }
+        [void]$sb.Append('<li>' + (Get-HtmlStatus $c.Estado) + '<div><p class="it-t"><b>' + (Enc-Html $c.Elemento) + '</b><span class="cat">' + (Enc-Html $c.Categoria) + '</span></p><p>' + (Enc-Html $c.Detalle) + '</p>' + $rec + '</div></li>')
+    }
+    [void]$sb.Append('</ul>')
+    return $sb.ToString()
+}
+
+function Get-HtmlTable([string[]]$cols, $rows, [string]$caption = '', [int[]]$numCols = @()) {
+    $sb = New-Object Text.StringBuilder
+    [void]$sb.Append('<div class="tw"><table>')
+    if ($caption) { [void]$sb.Append('<caption>' + (Enc-Html $caption) + '</caption>') }
+    [void]$sb.Append('<thead><tr>')
+    foreach ($c in $cols) { [void]$sb.Append('<th scope="col">' + (Enc-Html $c) + '</th>') }
+    [void]$sb.Append('</tr></thead><tbody>')
+    foreach ($r in @($rows)) {
+        [void]$sb.Append('<tr>')
+        for ($i = 0; $i -lt $cols.Count; $i++) { $cl = ''; if ($numCols -contains $i) { $cl = ' class="n"' }; [void]$sb.Append('<td' + $cl + '>' + (Enc-Html ([string]$r[$i])) + '</td>') }
+        [void]$sb.Append('</tr>')
+    }
+    [void]$sb.Append('</tbody></table></div>')
+    return $sb.ToString()
+}
+
+# Ficha tecnica en HTML: cada seccion se puede plegar
+function Get-HtmlInventory($inv) {
+    $sb = New-Object Text.StringBuilder
+    foreach ($s in @($inv)) {
+        [void]$sb.Append('<details open><summary>' + (Enc-Html $s.T) + '</summary>')
+        if ($s.Rows.Count -gt 0) {
+            [void]$sb.Append('<dl class="kv">')
+            foreach ($r in $s.Rows) { [void]$sb.Append('<div><dt>' + (Enc-Html $r[0]) + '</dt><dd>' + (Enc-Html $r[1]) + '</dd></div>') }
+            [void]$sb.Append('</dl>')
+        }
+        foreach ($tb in $s.Tables) {
+            $used = @(Get-UsedCols $tb)
+            $cols = @($used | ForEach-Object { $tb.Cols[$_] })
+            $rows = @(); foreach ($row in $tb.Data) { $rows += ,@($used | ForEach-Object { [string]$row[$_] }) }
+            [void]$sb.Append((Get-HtmlTable $cols $rows $tb.T))
+        }
+        [void]$sb.Append('</details>')
+    }
+    return $sb.ToString()
+}
+
+# Grafica de linea en SVG. $pts: objetos con L (etiqueta del eje X), V (valor o $null) y T (texto del recuadro al pasar el mouse)
+function Get-SvgLine([array]$pts, [double]$yMin, [double]$yMax, [double[]]$ticks, [string]$aria) {
+    $W = 720; $H = 220; $pl = 40; $pr = 14; $pt = 12; $pb = 28
+    $n = $pts.Count; if ($n -eq 0) { return '' }
+    $iw = $W - $pl - $pr; $ih = $H - $pt - $pb
+    $sb = New-Object Text.StringBuilder
+    [void]$sb.Append('<svg viewBox="0 0 ' + $W + ' ' + $H + '" role="img" aria-label="' + (Enc-Html $aria) + '">')
+    foreach ($t in $ticks) {
+        $y = $pt + $ih * (1 - ($t - $yMin) / ($yMax - $yMin))
+        $cls = 'grid'; if ($t -eq $yMin) { $cls = 'base' }
+        [void]$sb.Append('<line class="' + $cls + '" x1="' + $pl + '" x2="' + ($W - $pr) + '" y1="' + (Format-Inv $y) + '" y2="' + (Format-Inv $y) + '"/>')
+        [void]$sb.Append('<text x="' + ($pl - 8) + '" y="' + (Format-Inv ($y + 4)) + '" text-anchor="end">' + (Format-Inv $t) + '</text>')
+    }
+    $xs = @(); for ($i = 0; $i -lt $n; $i++) { if ($n -le 1) { $xs += ($pl + $iw / 2) } else { $xs += ($pl + $iw * $i / ($n - 1)) } }
+    $step = [math]::Max(1, [math]::Ceiling($n / 7))
+    for ($i = 0; $i -lt $n; $i += $step) { [void]$sb.Append('<text x="' + (Format-Inv $xs[$i]) + '" y="' + ($H - 8) + '" text-anchor="middle">' + (Enc-Html $pts[$i].L) + '</text>') }
+    $seg = ''; $js = New-Object System.Collections.ArrayList; $dots = New-Object Text.StringBuilder
+    for ($i = 0; $i -lt $n; $i++) {
+        $v = $pts[$i].V
+        if ($null -eq $v) { if ($seg) { [void]$sb.Append('<path class="line" d="' + $seg + '"/>'); $seg = '' }; continue }
+        $x = $xs[$i]; $y = $pt + $ih * (1 - ([double]$v - $yMin) / ($yMax - $yMin))
+        if ($seg) { $seg += ' L' } else { $seg = 'M' }
+        $seg += (Format-Inv $x) + ' ' + (Format-Inv $y)
+        if ($n -le 40) { [void]$dots.Append('<circle class="dot" r="4" cx="' + (Format-Inv $x) + '" cy="' + (Format-Inv $y) + '"/>') }
+        [void]$js.Add('[' + (Format-Inv $x) + ',' + (Format-Inv $y) + ',' + (ConvertTo-JsonStr ([string]$pts[$i].T)) + ']')
+    }
+    if ($seg) { [void]$sb.Append('<path class="line" d="' + $seg + '"/>') }
+    [void]$sb.Append($dots.ToString())
+    [void]$sb.Append('<line class="cross" x1="0" x2="0" y1="' + $pt + '" y2="' + ($pt + $ih) + '"/></svg>')
+    return '<div class="chart" data-pts="' + (Enc-Html ('[' + (@($js) -join ',') + ']')) + '">' + $sb.ToString() + '<div class="tip" hidden></div></div>'
+}
+
+function New-ReportPage([string]$title, [string]$h1, [array]$meta, [array]$nav, [string]$body) {
+    $m = New-Object Text.StringBuilder
+    [void]$m.Append('<dl class="meta">')
+    foreach ($x in $meta) { if ($x[1]) { [void]$m.Append('<div><dt>' + $x[0] + '</dt><dd>' + (Enc-Html ([string]$x[1])) + '</dd></div>') } }
+    [void]$m.Append('</dl>')
+    $nv = (@($nav | ForEach-Object { '<a href="#' + $_[0] + '">' + $_[1] + '</a>' })) -join ''
+    $foot = '<p class="foot">Generado por ' + (Enc-Html ($global:AppName + ' v' + $global:AppVer)) + ', creado por ' + (Enc-Html $global:AppAuthor) + '. Registro detallado: ' + (Enc-Html $global:LogFile) + '</p>'
+    return '<!doctype html><html lang="es"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="color-scheme" content="light dark"><title>' + (Enc-Html $title) + '</title><style>' + (Get-ReportCss) + '</style></head><body>' +
+        '<header class="top"><div class="top-in"><div><h1>' + (Enc-Html $h1) + '</h1>' + $m.ToString() + '</div><div class="acts"><button id="tema" type="button">Cambiar tema</button><button id="imprimir" type="button">Imprimir o guardar PDF</button></div></div></header>' +
+        '<div class="layout"><nav class="rail" aria-label="Secciones del informe">' + $nv + '</nav><main>' + $body + $foot + '</main></div><script>' + (Get-ReportJs) + '</script></body></html>'
+}
+
+function Get-InvTitle($inv) {
+    $t = ((Get-InvValue $inv 'equipo' 'Fabricante') + ' ' + (Get-InvValue $inv 'equipo' 'Modelo')).Trim()
+    if (-not $t) { $t = $env:COMPUTERNAME }
+    return $t
+}
+
+function Get-InvMeta($inv) {
+    return @(@('Equipo', $env:COMPUTERNAME), @('Serie', (Get-InvValue $inv 'equipo' 'Numero de serie')), @('Tipo', (Get-InvValue $inv 'equipo' 'Tipo')),
+             @('Fecha', (Get-Date -Format 'dd/MM/yyyy HH:mm')), @('Versi&oacute;n', ('MG Toolkit ' + $global:AppVer)))
+}
+
+function Write-InventoryHtml($inv) {
+    $body = Get-HtmlSection 'ficha' 'Ficha t&eacute;cnica' 'Marca, modelo y caracter&iacute;sticas de cada pieza, le&iacute;das directamente del equipo.' (Get-HtmlInventory $inv)
+    $html = New-ReportPage ('Ficha ' + $env:COMPUTERNAME) (Get-InvTitle $inv) (Get-InvMeta $inv) @(,@('ficha', 'Ficha t&eacute;cnica')) $body
+    $path = Join-Path $global:LogDir ('Ficha tecnica_' + $env:COMPUTERNAME + '_' + (Get-Date -Format 'yyyy-MM-dd_HH-mm') + '.html')
+    [IO.File]::WriteAllText($path, $html, (New-Object Text.UTF8Encoding($true)))
+    return $path
+}
+
+# Medidor de 10 celdas para cada area del diagnostico
+function Get-HtmlAreas {
+    $order = @('Windows', 'Seguridad', 'Seguridad avanzada', 'Hardware', 'Drivers', 'Estabilidad', 'Rendimiento', 'Red', 'Programas esenciales')
+    $cats = @($global:Checks | ForEach-Object { [string]$_.Categoria } | Select-Object -Unique)
+    $cats = @($order | Where-Object { $cats -contains $_ }) + @($cats | Where-Object { $order -notcontains $_ })
+    $sb = New-Object Text.StringBuilder
+    [void]$sb.Append('<div class="areas">')
+    foreach ($cat in $cats) {
+        $l = @($global:Checks | Where-Object { $_.Categoria -eq $cat })
+        $ok = @($l | Where-Object { $_.Estado -eq 'OK' -or $_.Estado -eq 'INFO' }).Count
+        $cr = @($l | Where-Object { $_.Estado -eq 'CRITICO' }).Count
+        $wa = @($l | Where-Object { $_.Estado -eq 'ATENCION' }).Count
+        $cls = 'm-ok'; if ($wa -gt 0) { $cls = 'm-warn' }; if ($cr -gt 0) { $cls = 'm-crit' }
+        $on = [int][math]::Round(10 * $ok / [math]::Max(1, $l.Count)); if ($on -eq 0 -and $ok -gt 0) { $on = 1 }
+        $cells = ''; for ($i = 0; $i -lt 10; $i++) { if ($i -lt $on) { $cells += '<i class="on"></i>' } else { $cells += '<i></i>' } }
+        $txt = [string]$ok + ' de ' + $l.Count + ' bien'
+        $parts = @(); if ($cr -gt 0) { $parts += ([string]$cr + ' cr&iacute;tico(s)') }; if ($wa -gt 0) { $parts += ([string]$wa + ' para revisar') }
+        if ($parts.Count -gt 0) { $txt += ', ' + ($parts -join ', ') }
+        [void]$sb.Append('<div class="area"><span class="an">' + (Enc-Html $cat) + '</span><span class="meter ' + $cls + '" role="img" aria-label="' + $ok + ' de ' + $l.Count + ' bien">' + $cells + '</span><span class="ac">' + $txt + '</span></div>')
+    }
+    [void]$sb.Append('</div>')
+    return $sb.ToString()
+}
+
+function Get-HtmlReliability($rel) {
+    if (-not $rel -or -not $rel.Ok) { return '<p class="note">Windows no tiene datos de confiabilidad en este equipo (el registro de confiabilidad est&aacute; apagado).</p>' }
+    $pts = @()
+    foreach ($d in $rel.Days) {
+        $t = '<b>' + $d.Fecha.ToString('dd/MM') + '</b>: '
+        if ($null -eq $d.V) { $t += 'sin datos (equipo apagado)' } else { $t += (Format-Inv $d.V) + ' de 10' }
+        if ($d.Win -gt 0) { $t += '<br>' + $d.Win + ' fallo(s) de Windows' }
+        if ($d.App -gt 0) { $t += '<br>' + $d.App + ' programa(s) que se cerraron' }
+        if ($d.Inst -gt 0) { $t += '<br>' + $d.Inst + ' instalaci&oacute;n(es) fallida(s)' }
+        $pts += (New-Object PSObject -Property @{ L = $d.Fecha.ToString('dd/MM'); V = $d.V; T = $t })
+    }
+    $h = Get-SvgLine $pts 0 10 @(0, 2, 4, 6, 8, 10) 'Indice de confiabilidad de los ultimos 30 dias, de 0 a 10'
+    $n = @($rel.Days).Count
+    $h += '<div class="fails" style="grid-template-columns:repeat(' + $n + ',1fr)" aria-label="Fallos por dia">'
+    foreach ($d in $rel.Days) {
+        $tot = $d.Win + $d.App + $d.Inst
+        $cls = ''; if ($d.Win -gt 0) { $cls = ' class="f2"' } elseif ($tot -gt 0) { $cls = ' class="f1"' }
+        $v = ''; if ($tot -gt 0) { $v = [string]$tot }
+        $h += '<span' + $cls + ' title="' + $d.Fecha.ToString('dd/MM') + ': ' + $tot + ' fallo(s)">' + $v + '</span>'
+    }
+    $h += '</div><div class="legend"><span><i style="background:var(--crit-dot)"></i>D&iacute;a con fallos de Windows (pantalla azul o apagado inesperado)</span><span><i style="background:var(--warn-dot)"></i>D&iacute;a con programas que se cerraron o instalaciones fallidas</span></div>'
+    if (@($rel.Top).Count -gt 0) {
+        $rows = @(); foreach ($t in $rel.Top) { $rows += ,@([string]$t.Programa, [string]$t.Fallos) }
+        $h += '<h3>Programas que m&aacute;s fallaron</h3>' + (Get-HtmlTable @('Programa', 'Veces') $rows '' @(1))
+    }
+    return $h
+}
+
+function Get-HtmlBench($r) {
+    if (-not $r) { return '<p class="note">Todav&iacute;a no se midi&oacute; el rendimiento en esta sesi&oacute;n. Usa la opci&oacute;n <b>86</b> (Pruebas de rendimiento) y vuelve a generar el informe.</p>' }
+    $h = '<p><span class="bigidx">' + $r.Indice + '</span> <span class="note">puntos en el &iacute;ndice MG (1000 = laptop de gama media de 2023 con Ryzen 5 y DDR5)</span></p><div class="bars">'
+    foreach ($x in (Get-BenchRows $r)) {
+        $w = [math]::Min(100, [double]$x.P / 2)
+        $h += '<div class="bar"><span>' + (Enc-Html $x.N) + '<small>' + (Enc-Html $x.Q) + '</small></span><span class="track" role="img" aria-label="' + $x.P + ' por ciento de la referencia"><span class="fill" style="display:block;width:' + (Format-Inv $w) + '%"></span><span class="ref" style="left:50%" title="Equipo de referencia"></span></span><span class="v">' + (Enc-Html $x.V) + '<small>' + $x.P + '% de la referencia</small></span></div>'
+    }
+    $h += '</div><p class="note">La l&iacute;nea vertical marca el equipo de referencia; la barra completa es el doble.</p>'
+    return $h
+}
+
+function Get-HtmlHistory($hist, $cmp, $cur) {
+    $all = @($hist) + @($cur)
+    $h = ''
+    if ($all.Count -ge 2) {
+        $pts = @()
+        foreach ($s in @($all | Select-Object -Last 20)) { $pts += (New-Object PSObject -Property @{ L = $s.Fecha.ToString('dd/MM'); V = [int]$s.Puntuacion; T = ('<b>' + $s.Fecha.ToString('dd/MM/yyyy HH:mm') + '</b><br>' + [int]$s.Puntuacion + ' de 100') }) }
+        $h += Get-SvgLine $pts 0 100 @(0, 25, 50, 75, 100) 'Puntuacion de los ultimos analisis, de 0 a 100'
+    }
+    if ($cmp) {
+        $h += '<h3>Comparado con el an&aacute;lisis del ' + $cmp.Old.Fecha.ToString('dd/MM/yyyy HH:mm') + '</h3>'
+        $rows = @(,@('Estado de Windows (0 a 100)', [string]$cmp.Old.Puntuacion, [string]$cmp.New.Puntuacion))
+        $rows += ,@(('Espacio libre en ' + $env:SystemDrive), ([string]$cmp.Old.LibreGB + ' GB'), ([string]$cmp.New.LibreGB + ' GB'))
+        $rows += ,@('RAM libre', ([string]$cmp.Old.RamLibre + ' GB'), ([string]$cmp.New.RamLibre + ' GB'))
+        if ([int]$cmp.Old.Inicio -ge 0 -and [int]$cmp.New.Inicio -ge 0) { $rows += ,@('Programas al iniciar Windows', [string]$cmp.Old.Inicio, [string]$cmp.New.Inicio) }
+        if ($null -ne $cmp.Old.Confiabilidad -and $null -ne $cmp.New.Confiabilidad) { $rows += ,@('&Iacute;ndice de confiabilidad', [string]$cmp.Old.Confiabilidad, [string]$cmp.New.Confiabilidad) }
+        if ($cmp.Old.Bench -and $cmp.New.Bench) { $rows += ,@('&Iacute;ndice MG de rendimiento', [string]$cmp.Old.Bench.Indice, [string]$cmp.New.Bench.Indice) }
+        $tb = '<div class="tw"><table><thead><tr><th scope="col"></th><th scope="col">Antes</th><th scope="col">Ahora</th></tr></thead><tbody>'
+        foreach ($r in $rows) { $tb += '<tr><th scope="row">' + $r[0] + '</th><td class="n">' + (Enc-Html $r[1]) + '</td><td class="n">' + (Enc-Html $r[2]) + '</td></tr>' }
+        $h += $tb + '</tbody></table></div>'
+        $h += '<div class="cols">'
+        $mk = { param($title, $list) if (@($list).Count -eq 0) { return '' }; '<div><h3>' + $title + '</h3>' + (Get-HtmlItems @($list | ForEach-Object { New-Object PSObject -Property @{ Estado = $_.Estado; Elemento = $_.Elemento; Categoria = $_.Categoria; Detalle = $_.Detalle; Recomendacion = '' } })) + '</div>' }
+        if (@($cmp.Fixed).Count -gt 0) { $h += '<div><h3>Se arregl&oacute;</h3><ul class="items">' + ((@($cmp.Fixed | ForEach-Object { '<li>' + (Get-HtmlStatus 'OK') + '<div><p class="it-t"><b>' + (Enc-Html $_.Elemento) + '</b><span class="cat">' + (Enc-Html $_.Categoria) + '</span></p><p class="rec">Antes: ' + (Enc-Html $_.Detalle) + '</p></div></li>' })) -join '') + '</ul></div>' }
+        $h += (& $mk 'Problemas nuevos' $cmp.NewProblems)
+        $h += (& $mk 'Empeor&oacute;' $cmp.Worse)
+        $h += '</div>'
+        if (@($cmp.Fixed).Count + @($cmp.NewProblems).Count + @($cmp.Worse).Count -eq 0) { $h += '<p class="note">Sin cambios en los problemas encontrados desde el an&aacute;lisis anterior.</p>' }
+    } else {
+        $h += '<p class="note">Es el primer an&aacute;lisis guardado de este equipo. El pr&oacute;ximo se comparar&aacute; con este para ver qu&eacute; mejor&oacute; y qu&eacute; empeor&oacute; (opci&oacute;n 87).</p>'
+    }
+    if (@($hist).Count -gt 0) {
+        $rows = @()
+        foreach ($s in @(@($hist) | Select-Object -Last 8)) {
+            $kind = 'Revisi&oacute;n'; if ($s.Mantenimiento) { $kind = 'Mantenimiento' }
+            $rows += ,@($s.Fecha.ToString('dd/MM/yyyy HH:mm'), ([string][int]$s.Puntuacion + ' / 100'), [string]$s.Etiqueta, $kind)
+        }
+        $tb = '<h3>An&aacute;lisis anteriores</h3><div class="tw"><table><thead><tr><th scope="col">Fecha</th><th scope="col">Puntuaci&oacute;n</th><th scope="col">Estado</th><th scope="col">Tipo</th></tr></thead><tbody>'
+        foreach ($r in $rows) { $tb += '<tr><td>' + $r[0] + '</td><td class="n">' + $r[1] + '</td><td>' + (Enc-Html $r[2]) + '</td><td>' + $r[3] + '</td></tr>' }
+        $h += $tb + '</tbody></table></div>'
+    }
+    return $h
+}
+
+function Write-HtmlReport([int]$score, [string]$label, $inv, $rel, $hist, $cmp, $cur) {
+    if (-not $inv) { $inv = Get-HardwareInventory }
+    $sorted = @($global:Checks | Sort-Object -Property @{ Expression = { Get-SevRank $_.Estado } }, Categoria)
+    $todo  = @($sorted | Where-Object { $_.Estado -ne 'OK' })
+    $fixL  = @($todo | Where-Object { $_.Tipo -eq 'Arreglable' -and $_.Estado -ne 'INFO' })
+    $noteL = @($todo | Where-Object { $_.Tipo -eq 'Nota' -or $_.Estado -eq 'INFO' })
+    $sc = 's-ok'; if ($score -lt 90) { $sc = 's-warn' }; if ($score -lt 50) { $sc = 's-crit' }
+    $body = New-Object Text.StringBuilder
+    $add = { param($s) [void]$body.Append($s) }
+
+    # ----- Resumen -----
+    $v = '<p class="lbl">' + (Enc-Html $label) + '</p>'
+    if ($fixL.Count -eq 0) { $v += '<p>Todo lo que MG Toolkit puede arreglar est&aacute; en orden.</p>' }
+    else { $v += '<p>' + $fixL.Count + ' pendiente(s) que MG Toolkit arregla solo con la opci&oacute;n <b>100 (Dejar al 100%)</b>.</p>' }
+    if ($noteL.Count -gt 0) { $v += '<p class="note">' + $noteL.Count + ' nota(s) de hardware, historial o seguridad que revisa el t&eacute;cnico. No bajan la puntuaci&oacute;n.</p>' }
+    if ($cmp) {
+        $dc = 'same'; $dt = 'Igual que'
+        if ($cmp.Delta -gt 0) { $dc = 'up'; $dt = '+' + $cmp.Delta + ' puntos desde' } elseif ($cmp.Delta -lt 0) { $dc = 'down'; $dt = [string]$cmp.Delta + ' puntos desde' }
+        $v += '<p class="delta ' + $dc + '">' + $dt + ' el an&aacute;lisis del ' + $cmp.Old.Fecha.ToString('dd/MM/yyyy') + '</p>'
+    }
+    $facts = @(@('Procesador', (Get-InvValue $inv 'cpu' 'Modelo')), @('Memoria RAM', ((Get-InvValue $inv 'ram' 'Instalada') + ' ' + (Get-InvValue $inv 'ram' 'Tipo')).Trim()),
+               @('Windows', (Get-InvValue $inv 'windows' 'Edicion')), @('Versi&oacute;n', (Get-InvValue $inv 'windows' 'Version')))
+    foreach ($s in @($inv)) {
+        if ($s.Id -eq 'discos' -and $s.Tables.Count -gt 0) { $d0 = $s.Tables[0].Data[0]; $facts += ,@('Disco', ([string]$d0[0] + ', ' + $d0[3] + ' ' + $d0[1]).Trim()) }
+        if ($s.Id -eq 'video' -and $s.Tables.Count -gt 0) { $facts += ,@('Gr&aacute;ficos', ((@($s.Tables[0].Data | ForEach-Object { [string]$_[0] })) -join ', ')) }
+    }
+    $bh = Get-InvValue $inv 'bateria' 'Capacidad actual'; if ($bh) { $facts += ,@('Bater&iacute;a', $bh) }
+    $fh = '<dl class="facts">'; foreach ($f in $facts) { if ($f[1]) { $fh += '<div><dt>' + $f[0] + '</dt><dd>' + (Enc-Html $f[1]) + '</dd></div>' } }; $fh += '</dl>'
+    & $add ('<section id="resumen" class="hero" aria-label="Resumen"><div class="score ' + $sc + '"><span class="num">' + $score + '</span><span class="of">/100</span></div><div class="verdict">' + $v + '</div>' + (Get-HtmlAreas) + $fh + '</section>')
+
+    # ----- Pendientes y notas -----
+    $c = ''; if ($fixL.Count -eq 0) { $c = '<p class="empty">Nada pendiente. Todo lo que se puede arreglar est&aacute; en orden.</p>' } else { $c = Get-HtmlItems $fixL }
+    & $add (Get-HtmlSection 'pendientes' 'Lo que falta para tener Windows al 100%' 'Problemas que el programa puede resolver. Bajan la puntuaci&oacute;n.' $c)
+    if ($noteL.Count -gt 0) { & $add (Get-HtmlSection 'notas' 'Notas y sugerencias' 'Hardware, historial de los &uacute;ltimos 30 d&iacute;as o decisiones del t&eacute;cnico. No bajan la puntuaci&oacute;n.' (Get-HtmlItems $noteL)) }
+
+    # ----- Ficha tecnica -----
+    & $add (Get-HtmlSection 'ficha' 'Ficha t&eacute;cnica' 'Marca, modelo y caracter&iacute;sticas de cada pieza, le&iacute;das directamente del equipo.' (Get-HtmlInventory $inv))
+
+    # ----- Seguridad -----
+    $secL = @($sorted | Where-Object { $_.Categoria -eq 'Seguridad' -or $_.Categoria -eq 'Seguridad avanzada' })
+    $c = Get-HtmlItems $secL
+    $ports = @($global:Results['Puertos'])
+    if ($ports.Count -gt 0) {
+        $rows = @(); foreach ($p in $ports) { $rows += ,@([string]$p.Puerto, [string]$p.Servicio, [string]$p.Programa, [string]$p.Riesgo, [string]$p.Consejo) }
+        $c += '<h3>Puertos abiertos hacia la red</h3>' + (Get-HtmlTable @('Puerto', 'Servicio', 'Programa', 'Riesgo', 'Qu&eacute; hacer') $rows '' @(0))
+    }
+    & $add (Get-HtmlSection 'seguridad' 'Seguridad' 'Antivirus, firewall, cifrado del disco, protocolos antiguos, acceso remoto, cuentas y puertos abiertos.' $c)
+
+    # ----- Estabilidad -----
+    $c = Get-HtmlReliability $rel
+    $stL = @($sorted | Where-Object { $_.Categoria -eq 'Estabilidad' })
+    if ($stL.Count -gt 0) { $c += '<h3>Revisiones de estabilidad</h3>' + (Get-HtmlItems $stL) }
+    & $add (Get-HtmlSection 'estabilidad' 'Estabilidad' '&Iacute;ndice de confiabilidad de Windows en los &uacute;ltimos 30 d&iacute;as: 10 es perfecto y baja con cada fallo. Pasa el mouse sobre la gr&aacute;fica para ver qu&eacute; pas&oacute; cada d&iacute;a.' $c)
+
+    # ----- Rendimiento y energia -----
+    $c = Get-HtmlBench $global:Results['Bench']
+    $pfL = @($sorted | Where-Object { $_.Categoria -eq 'Rendimiento' })
+    if ($pfL.Count -gt 0) { $c += '<h3>Revisiones de rendimiento</h3>' + (Get-HtmlItems $pfL) }
+    $ef = @($global:EnergyFiles | Where-Object { $_ -and (Test-Path -LiteralPath $_.F) })
+    if ($ef.Count -gt 0) {
+        $c += '<h3>Informes de energ&iacute;a de Windows</h3><div class="files">'
+        foreach ($e in $ef) { $c += '<a href="' + (Enc-Html ([Uri]::EscapeDataString([IO.Path]::GetFileName($e.F)))) + '">' + (Enc-Html $e.N) + ', ' + $e.Hora.ToString('dd/MM HH:mm') + '</a>' }
+        $c += '</div>'
+    } else { $c += '<p class="note">Para ver el desgaste de la bater&iacute;a y qu&eacute; gasta energ&iacute;a, usa la opci&oacute;n <b>88</b> (Informes de energ&iacute;a).</p>' }
+    & $add (Get-HtmlSection 'rendimiento' 'Rendimiento y energ&iacute;a' '' $c)
+
+    # ----- Historial -----
+    & $add (Get-HtmlSection 'historial' 'Historial' 'Cada an&aacute;lisis queda guardado en el equipo para comparar el antes y el despu&eacute;s.' (Get-HtmlHistory $hist $cmp $cur))
+
+    # ----- Lo que se hizo -----
+    if ($global:Results.ContainsKey('Inicio')) {
+        $okN = @($global:StepLog | Where-Object { $_.Estado -eq 'OK' }).Count
+        $avN = @($global:StepLog | Where-Object { $_.Estado -eq 'AVISO' }).Count
+        $erN = @($global:StepLog | Where-Object { $_.Estado -eq 'ERROR' }).Count
+        $wuOk = @($global:Results['WU_Instaladas'])
+        $wuTxt = 'Ninguna (ya estaba al d&iacute;a)'; if ($wuOk.Count -gt 0 -and $wuOk[0]) { $wuTxt = (@($wuOk | ForEach-Object { Enc-Html $_ })) -join '<br>' }
+        $c = '<dl class="kv"><div><dt>Espacio liberado</dt><dd>' + (Format-Size $global:Freed) + '</dd></div>' +
+             '<div><dt>Libre en ' + $env:SystemDrive + '</dt><dd>' + (Format-Size $global:Results['LibreAntes']) + ' &rarr; ' + (Format-Size $global:Results['LibreDespues']) + '</dd></div>' +
+             '<div><dt>RAM libre</dt><dd>' + $global:Results['RamAntes'] + ' GB &rarr; ' + $global:Results['RamDespues'] + ' GB</dd></div>' +
+             '<div><dt>Tareas</dt><dd>' + $okN + ' correctas, ' + $avN + ' con aviso, ' + $erN + ' con error</dd></div>' +
+             '<div><dt>Duraci&oacute;n</dt><dd>' + ((Get-Date) - $global:Results['Inicio']).ToString('hh\:mm\:ss') + '</dd></div></dl>' +
+             '<h3>Actualizaciones de Windows instaladas</h3><p>' + $wuTxt + '</p>'
+        $issues = @($global:StepLog | Where-Object { $_.Estado -ne 'OK' })
+        if ($issues.Count -gt 0) { $c += '<h3>Avisos y errores</h3>' + (Get-HtmlItems @($issues | ForEach-Object { New-Object PSObject -Property @{ Estado = $_.Estado; Elemento = $_.Tarea; Categoria = ''; Detalle = $_.Detalle; Recomendacion = '' } })) }
+        & $add (Get-HtmlSection 'hecho' 'Lo que se hizo' '' $c)
+    }
+
+    # ----- Programas que faltan -----
+    if (@($global:Missing).Count -gt 0) {
+        $tb = '<div class="tw"><table><thead><tr><th scope="col">Programa</th><th scope="col">Para qu&eacute; sirve</th><th scope="col">C&oacute;mo instalarlo</th></tr></thead><tbody>'
+        foreach ($m in $global:Missing) {
+            $how = 'Windows Update o Microsoft Store'
+            if (-not $global:IsWin10) { $how = 'Descargar desde la p&aacute;gina oficial' }
+            if ($m.Id -and $global:IsWin10) { $how = '<code>winget install --id ' + (Enc-Html $m.Id) + ' -e</code>' }
+            $tb += '<tr><td>' + (Enc-Html $m.Nombre) + '</td><td>' + (Enc-Html $m.Rec) + '</td><td>' + $how + '</td></tr>'
+        }
+        & $add (Get-HtmlSection 'programas' 'Programas que faltan' 'Se instalan solos con la opci&oacute;n 100, o uno por uno con el comando de la derecha.' ($tb + '</tbody></table></div>'))
+    }
+
+    # ----- Diagnostico completo con filtros -----
+    $nC = @($sorted | Where-Object { $_.Estado -eq 'CRITICO' }).Count; $nA = @($sorted | Where-Object { $_.Estado -eq 'ATENCION' }).Count
+    $nI = @($sorted | Where-Object { $_.Estado -eq 'INFO' }).Count; $nO = @($sorted | Where-Object { $_.Estado -eq 'OK' }).Count
+    $c = '<div class="filters" role="group" aria-label="Filtrar por estado"><button type="button" data-f="all" aria-pressed="true">Todas (' + $sorted.Count + ')</button>' +
+         '<button type="button" data-f="CRITICO" aria-pressed="false">Cr&iacute;ticas (' + $nC + ')</button><button type="button" data-f="ATENCION" aria-pressed="false">Atenci&oacute;n (' + $nA + ')</button>' +
+         '<button type="button" data-f="INFO" aria-pressed="false">Info (' + $nI + ')</button><button type="button" data-f="OK" aria-pressed="false">Bien (' + $nO + ')</button>' +
+         '<input id="buscar" type="search" placeholder="Buscar: disco, bateria, SMB..." aria-label="Buscar en el diagnostico"><span id="cuenta" aria-live="polite"></span></div>'
+    $c += '<div class="tw"><table id="diag"><thead><tr><th scope="col">Estado</th><th scope="col">&Aacute;rea</th><th scope="col">Revisi&oacute;n</th><th scope="col">Detalle</th><th scope="col">Cuenta para la nota</th></tr></thead><tbody>'
+    foreach ($x in $sorted) {
+        $kind = 'S&iacute;'; if ($x.Tipo -eq 'Nota') { $kind = 'No (nota)' }
+        $c += '<tr data-st="' + $x.Estado + '"><td>' + (Get-HtmlStatus $x.Estado) + '</td><td>' + (Enc-Html $x.Categoria) + '</td><td>' + (Enc-Html $x.Elemento) + '</td><td>' + (Enc-Html $x.Detalle) + '</td><td>' + $kind + '</td></tr>'
+    }
+    $c += '</tbody></table></div>'
+    & $add (Get-HtmlSection 'diagnostico' 'Diagn&oacute;stico completo' 'Todas las revisiones. Filtra por estado o busca una palabra.' $c)
+
+    $nav = @(@('resumen', 'Resumen'), @('pendientes', 'Pendientes'))
+    if ($noteL.Count -gt 0) { $nav += ,@('notas', 'Notas') }
+    $nav += @(@('ficha', 'Ficha t&eacute;cnica'), @('seguridad', 'Seguridad'), @('estabilidad', 'Estabilidad'), @('rendimiento', 'Rendimiento'), @('historial', 'Historial'))
+    if ($global:Results.ContainsKey('Inicio')) { $nav += ,@('hecho', 'Lo que se hizo') }
+    if (@($global:Missing).Count -gt 0) { $nav += ,@('programas', 'Programas') }
+    $nav += ,@('diagnostico', 'Diagn&oacute;stico completo')
+
+    $html = New-ReportPage ('Informe ' + $env:COMPUTERNAME) (Get-InvTitle $inv) (Get-InvMeta $inv) $nav $body.ToString()
+    $path = Join-Path $global:LogDir ('Informe_' + $env:COMPUTERNAME + '_' + (Get-Date -Format 'yyyy-MM-dd_HH-mm') + '.html')
+    [IO.File]::WriteAllText($path, $html, (New-Object Text.UTF8Encoding($true)))
+    return $path
+}
+
+# Informe completo con ficha tecnica, historial y comparacion. Lo usan las opciones 1, 2, 3 y 100.
+function Publish-Report([int]$score, [string]$label) {
+    $inv = $null
+    try { $inv = Get-HardwareInventory } catch { Write-Log ('[AVISO] Ficha tecnica: ' + $_.Exception.Message) }
+    try { [void](New-BatteryReport -Quiet) } catch {}
+    $rel = $global:Results['Rel']
+    $hist = Get-HistorySnapshots
+    $cur = New-HistorySnapshot $score $label $rel
+    $cmp = $null
+    if ($hist.Count -gt 0) {
+        $cmp = Compare-Snapshots $hist[$hist.Count - 1] $cur
+        $dTxt = 'Igual que'; $col = 'Gray'
+        if ($cmp.Delta -gt 0) { $dTxt = '+' + $cmp.Delta + ' puntos desde'; $col = 'Green' } elseif ($cmp.Delta -lt 0) { $dTxt = [string]$cmp.Delta + ' puntos desde'; $col = 'Red' }
+        Write-Host ''
+        Write-Host ('  HISTORIAL: ' + $dTxt + ' el analisis del ' + $cmp.Old.Fecha.ToString('dd/MM/yyyy HH:mm') + ' (' + @($cmp.Fixed).Count + ' arreglado(s), ' + @($cmp.NewProblems).Count + ' nuevo(s)). Detalle en la opcion 87.') -ForegroundColor $col
+    }
+    $path = Write-HtmlReport $score $label $inv $rel $hist $cmp $cur
+    Save-HistorySnapshot $cur
+    if ($inv) { try { $f = Export-Inventory $inv -NoHtml; Write-Log ('Inventario: ' + $f.Json + ' | ' + $f.Csv) } catch { Write-Log ('[AVISO] Inventario: ' + $_.Exception.Message) } }
+    return $path
+}
+
+# =====================================================================
 #   MODO MANTENIMIENTO (lo usa la tarea programada semanal; no muestra menu)
 # =====================================================================
 if ($global:Maint) {
@@ -5631,9 +7537,10 @@ while ($true) {
         (New-MI '12' 'Programas que arrancan con Windows'),
         (New-MI '13' 'Ver que programas consumen mas'),
         (New-MI '14' 'Desactivar servicios sin uso'),
-        (New-MI '15' 'Desactivar telemetria y anuncios'),
+        (New-MI '15' 'Quitar telemetria, anuncios y molestias'),
         (New-MI '16' 'Medir velocidad del disco'),
-        (New-MI '17' 'Deshacer cambios de velocidad'),
+        (New-MI '17' 'Deshacer cambios (velocidad y privacidad)'),
+        (New-MI '86' 'Pruebas de rendimiento (CPU, RAM, disco)'),
         (New-MI '62' 'Inicio rapido de Windows (on / off)')))
     [void]$S.Add(@((New-MH 'ACTUALIZAR E INSTALAR'),
         (New-MI '18' 'Instalar actualizaciones de Windows'),
@@ -5662,9 +7569,10 @@ while ($true) {
         (New-MI '65' 'BitLocker y clave de recuperacion'),
         (New-MI '66' 'Escritorio remoto (on / off)'),
         (New-MI '67' 'Contrasenas guardadas de Windows'),
-        (New-MI '68' 'Historial de memorias USB')))
+        (New-MI '68' 'Historial de memorias USB'),
+        (New-MI '85' 'Seguridad avanzada (puertos, SMBv1, cuentas)')))
     [void]$S.Add(@((New-MH 'INFORMACION'),
-        (New-MI '34' 'Informacion del equipo'),
+        (New-MI '34' 'Ficha tecnica completa del equipo'),
         (New-MI '35' 'Reporte de bateria'),
         (New-MI '36' 'Ver si Windows esta activado'),
         (New-MI '37' 'Contrasenas y reporte de WiFi'),
@@ -5673,7 +7581,9 @@ while ($true) {
         (New-MI '55' 'Historial de fallos y pantallas azules'),
         (New-MI '63' 'Ver si Office esta activado'),
         (New-MI '81' 'BIOS y soporte del fabricante'),
-        (New-MI '82' 'Encendidos y apagados inesperados')))
+        (New-MI '82' 'Encendidos y apagados inesperados'),
+        (New-MI '87' 'Historial de analisis (antes y despues)'),
+        (New-MI '88' 'Informes de energia (bateria, consumo)')))
     [void]$S.Add(@((New-MH 'REPARACION'),
         (New-MI '25' 'Reparar archivos de Windows'),
         (New-MI '26' 'Revisar errores del disco'),
@@ -5742,9 +7652,9 @@ while ($true) {
             '12' { Invoke-Task 'Programas que arrancan con Windows' { M4-Startup } -Simple }
             '13' { Invoke-Task 'Programas que consumen mas' { M2-Leak; M2-Priority } -Simple }
             '14' { Invoke-Task 'Servicios que no se usan' { M4-Services } -Simple }
-            '15' { Invoke-Task 'Desactivar telemetria y anuncios' { M4-Telemetry } }
+            '15' { Invoke-Task 'Quitar telemetria, anuncios y molestias' { T-Privacy } }
             '16' { Invoke-Task 'Medir velocidad del disco' { T-DiskSpeed } -Simple }
-            '17' { Invoke-Task 'Deshacer cambios de velocidad' { X-Revert } }
+            '17' { Invoke-Task 'Deshacer cambios de velocidad y privacidad' { X-Revert } }
             '18' { Invoke-Task 'Actualizaciones de Windows' { X-WindowsUpdate } }
             '19' { Invoke-Task 'Actualizar programas' { X-Winget } }
             '20' { Invoke-Task 'Instalar programas basicos' { T-BasicApps } }
@@ -5761,7 +7671,7 @@ while ($true) {
             '31' { Invoke-Task 'Reiniciar servicios trabados' { M3-Services } }
             '32' { Invoke-Task 'Restablecer firewall' { M3-Firewall } }
             '33' { Invoke-Task 'Probar la memoria RAM' { X-RamDiag } -Simple }
-            '34' { Invoke-Task 'Informacion del equipo' { X-Info } -Simple }
+            '34' { Invoke-Task 'Ficha tecnica del equipo' { T-Inventory } -Simple }
             '35' { Invoke-Task 'Reporte de bateria' { X-Battery } -Simple }
             '36' { Invoke-Task 'Activacion de Windows' { M3-Activation } -Simple }
             '37' { Invoke-Task 'Redes WiFi' { T-Wifi } -Simple }
@@ -5812,6 +7722,10 @@ while ($true) {
             '82' { Invoke-Task 'Encendidos y apagados' { T-PowerEvents } -Simple }
             '83' { Invoke-Task 'Migrar a otro equipo' { T-Migrate } -Simple }
             '84' { Invoke-Task 'Hoja de servicio' { T-ServiceSheet } -Simple }
+            '85' { Invoke-Task 'Seguridad avanzada' { T-SecurityAudit } -Simple }
+            '86' { Invoke-Task 'Pruebas de rendimiento' { T-Benchmark } -Simple }
+            '87' { Invoke-Task 'Historial de analisis' { T-History } -Simple }
+            '88' { Invoke-Task 'Informes de energia' { T-EnergyReports } -Simple }
             '0'  { Write-Log 'Programa cerrado por el usuario'; exit 0 }
             default {
                 if ($op) { Write-Host ('   "' + $op + '" no es una opcion valida. Escribe solo el numero, por ejemplo: 4') -ForegroundColor Red; Start-Sleep -Seconds 2 }
