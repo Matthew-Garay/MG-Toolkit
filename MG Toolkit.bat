@@ -1552,7 +1552,7 @@ function Get-Diagnostics {
     else { Add-Check 'Seguridad' 'Archivo hosts' 'OK' 'Sin redirecciones' }
     $px = Get-ProxyState
     if ($px.Enabled -or $px.Pac) { Add-Check 'Seguridad' 'Proxy' 'ATENCION' ('Proxy activo: ' + $px.Server + ' ' + $px.Pac) 'Si el equipo no es de una empresa, puede ser publicidad (adware): quitarlo con la opcion 34.' }
-    if (Get-SafeBootState) { Add-Check 'Windows' 'Modo seguro' 'ATENCION' 'El equipo arranca siempre en modo seguro' 'Volver al inicio normal con la opcion 88 > 3.' }
+    if (Get-SafeBootState) { Add-Check 'Windows' 'Modo seguro' 'ATENCION' 'El equipo arranca siempre en modo seguro' 'Volver al inicio normal con la opcion 90 > 3.' }
     $lua = (Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System' -Name EnableLUA -ErrorAction SilentlyContinue).EnableLUA
     if ($lua -eq 0) { Add-Check 'Seguridad' 'Control de cuentas (UAC)' 'CRITICO' 'Desactivado' 'Activar UAC: protege contra programas maliciosos.' }
     $gst = @(Get-WmiObject Win32_UserAccount -Filter 'LocalAccount=True AND Disabled=False' -ErrorAction SilentlyContinue | Where-Object { ([string]$_.SID).EndsWith('-501') })
@@ -1615,7 +1615,7 @@ function Get-Diagnostics {
     }
     if ($other.Count -gt 0) {
         $d = (($other | ForEach-Object { $_.Name + ' (codigo ' + $_.ConfigManagerErrorCode + ')' }) -join '; ')
-        Add-Check 'Drivers' 'Dispositivos con error' 'ATENCION' $d 'Reiniciar el equipo; si sigue, reinstalar el driver (opcion 71 muestra cual falla).'
+        Add-Check 'Drivers' 'Dispositivos con error' 'ATENCION' $d 'Reiniciar el equipo; si sigue, reinstalar el driver (opcion 73 muestra cual falla).'
     }
     if ($bad.Count -eq 0) { Add-Check 'Drivers' 'Dispositivos' 'OK' 'Todos los dispositivos tienen driver y funcionan' }
 
@@ -1675,7 +1675,7 @@ function Get-Diagnostics {
     if ($global:Results.ContainsKey('CHKDSK')) {
         if ($global:Results['CHKDSK_Programado']) { Add-Check 'Estabilidad' 'Sistema de archivos (CHKDSK)' 'ATENCION' 'Se encontraron errores; reparacion programada' 'Reiniciar y dejar que CHKDSK termine (puede tardar).' }
         elseif ($global:Results['CHKDSK'] -le 2) { Add-Check 'Estabilidad' 'Sistema de archivos (CHKDSK)' 'OK' 'Sin errores' }
-        else { Add-Check 'Estabilidad' 'Sistema de archivos (CHKDSK)' 'ATENCION' ('CHKDSK termino con codigo ' + $global:Results['CHKDSK']) 'Programar la reparacion completa con la opcion 63.' }
+        else { Add-Check 'Estabilidad' 'Sistema de archivos (CHKDSK)' 'ATENCION' ('CHKDSK termino con codigo ' + $global:Results['CHKDSK']) 'Programar la reparacion completa con la opcion 65.' }
     }
 
     # ------------------------- RENDIMIENTO -------------------------
@@ -1691,8 +1691,8 @@ function Get-Diagnostics {
     $ping = Test-Connection -ComputerName 1.1.1.1 -Count 2 -Quiet -ErrorAction SilentlyContinue
     $dns = Test-DnsName 'www.microsoft.com'
     if ($dns)      { Add-Check 'Red' 'Internet' 'OK' 'Conexion y DNS funcionando' }
-    elseif ($ping) { Add-Check 'Red' 'Internet' 'ATENCION' 'Hay conexion pero el DNS falla' 'Reparar la red con la opcion 65, o cambiar el DNS con la opcion 31.' }
-    else           { Add-Check 'Red' 'Internet' 'CRITICO' 'Sin conexion a internet' 'Revisar cable, WiFi y router; luego reparar la red con la opcion 65.' }
+    elseif ($ping) { Add-Check 'Red' 'Internet' 'ATENCION' 'Hay conexion pero el DNS falla' 'Reparar la red con la opcion 67, o cambiar el DNS con la opcion 31.' }
+    else           { Add-Check 'Red' 'Internet' 'CRITICO' 'Sin conexion a internet' 'Revisar cable, WiFi y router; luego reparar la red con la opcion 67.' }
 
     # ------------------------- PROGRAMAS ESENCIALES -------------------------
     $apps = @(Get-InstalledProgramNames)
@@ -2236,7 +2236,7 @@ function T-Drivers {
 # ---------------------------------------------------------------------
 #   5. RESPALDO DE ARCHIVOS DEL USUARIO (solo COPIA, nunca borra ni mueve)
 # ---------------------------------------------------------------------
-# $baseDest: carpeta destino ya elegida (la usa la migracion, opcion 81); vacio = preguntar
+# $baseDest: carpeta destino ya elegida (la usa la migracion, opcion 83); vacio = preguntar
 function T-BackupFiles([string]$baseDest = '') {
     Write-Section 'Respaldar archivos del usuario'
     $skip = @('Public', 'Default', 'Default User', 'All Users', 'defaultuser0', 'Todos los usuarios', 'Acceso publico')
@@ -2410,7 +2410,7 @@ function T-DiskSpeed {
     if ($global:DryRun) { Write-Host ('  [SIM] Medir velocidad de la unidad ' + $letter + ':') -ForegroundColor DarkYellow; return }
     Write-Host '  Midiendo... tarda 1-2 minutos. No uses el equipo mientras tanto.'
     $res = Measure-DiskWinsat $letter
-    if (-not $res) { Write-Host '  No se pudo medir el disco (el detalle quedo en el log, opcion 85).' -ForegroundColor Red; return }
+    if (-not $res) { Write-Host '  No se pudo medir el disco (el detalle quedo en el log, opcion 87).' -ForegroundColor Red; return }
     $label = @{
         'Sequential Read'  = 'Lectura de archivos grandes'
         'Sequential Write' = 'Escritura de archivos grandes'
@@ -3039,7 +3039,7 @@ function T-Reboot {
 
 function Set-SafeBoot([string]$mode) {
     Write-Host '  El equipo iniciara en modo seguro CADA VEZ hasta que vuelvas a normal:' -ForegroundColor Yellow
-    Write-Host '  abre MG Toolkit en modo seguro, opcion 88 y luego 3 (o ejecuta msconfig > Arranque).' -ForegroundColor Yellow
+    Write-Host '  abre MG Toolkit en modo seguro, opcion 90 y luego 3 (o ejecuta msconfig > Arranque).' -ForegroundColor Yellow
     if (Confirm-Action 'Configurar el modo seguro y reiniciar ahora? (guarda todo antes)' $false $true) {
         Step ('Activar modo seguro (' + $mode + ')') { bcdedit /set '{current}' safeboot $mode }
         Restart-Soon
@@ -3218,13 +3218,13 @@ $global:StopCodes = @{
     '0x0000001e' = 'Driver defectuoso (KMODE_EXCEPTION)'
     '0x0000003b' = 'Driver de video o archivo de Windows danado'
     '0x0000007e' = 'Driver o archivo de Windows danado'
-    '0x0000001a' = 'Memoria RAM con fallas: probar la RAM (opcion 70)'
-    '0x00000050' = 'Memoria RAM o driver: probar la RAM (opcion 70)'
+    '0x0000001a' = 'Memoria RAM con fallas: probar la RAM (opcion 72)'
+    '0x00000050' = 'Memoria RAM o driver: probar la RAM (opcion 72)'
     '0x00000019' = 'Driver o memoria RAM (BAD_POOL_HEADER)'
     '0x000000c2' = 'Driver defectuoso (BAD_POOL_CALLER)'
-    '0x0000007a' = 'Error leyendo el disco: revisar el disco (opcion 63) y su cable'
-    '0x00000024' = 'Error del sistema de archivos: revisar el disco (opcion 63)'
-    '0x000000ef' = 'Se cerro un proceso critico de Windows: reparar Windows (opcion 62) y revisar el disco'
+    '0x0000007a' = 'Error leyendo el disco: revisar el disco (opcion 65) y su cable'
+    '0x00000024' = 'Error del sistema de archivos: revisar el disco (opcion 65)'
+    '0x000000ef' = 'Se cerro un proceso critico de Windows: reparar Windows (opcion 64) y revisar el disco'
     '0x0000009f' = 'Driver que falla al suspender o apagar: actualizar drivers (opcion 27)'
     '0x00000116' = 'Driver de video: actualizarlo o reinstalarlo desde la web del fabricante'
     '0x00000124' = 'Falla de hardware: temperatura alta, fuente de poder, procesador u overclock'
@@ -3267,7 +3267,7 @@ function T-CrashHistory {
 
     $disk = @(Get-Ev @{ LogName = 'System'; ProviderName = 'disk'; Id = @(7, 11, 51, 153); StartTime = $since })
     if ($disk.Count -eq 0) { Write-Host '  Errores del disco: ninguno' -ForegroundColor Green }
-    else { Write-Host ('  Errores del disco: ' + $disk.Count + '   -> respaldar los archivos (opcion 42) y revisar el disco (opcion 63)') -ForegroundColor Red }
+    else { Write-Host ('  Errores del disco: ' + $disk.Count + '   -> respaldar los archivos (opcion 42) y revisar el disco (opcion 65)') -ForegroundColor Red }
 
     $whea = @(Get-Ev @{ LogName = 'System'; ProviderName = 'Microsoft-Windows-WHEA-Logger'; Level = @(1, 2); StartTime = $since })
     if ($whea.Count -gt 0) { Write-Host ('  Errores de hardware (WHEA): ' + $whea.Count + '   -> temperatura, fuente, RAM o procesador') -ForegroundColor Red }
@@ -4273,7 +4273,7 @@ function T-BootRepair {
         }
         '2' {
             Invoke-Live 'Activar el entorno de recuperacion' 'reagentc.exe' '/enable'
-            if ($global:LastLive -ne 0 -and -not $global:DryRun) { Write-Host '  No se pudo activar: suele faltar el archivo winre.wim. Reparalo con la opcion 62 o con una USB de instalacion.' -ForegroundColor Yellow }
+            if ($global:LastLive -ne 0 -and -not $global:DryRun) { Write-Host '  No se pudo activar: suele faltar el archivo winre.wim. Reparalo con la opcion 64 o con una USB de instalacion.' -ForegroundColor Yellow }
         }
         '3' {
             Write-Host '  En la pestana "Arranque": selecciona el sistema que NO es el actual y pulsa "Eliminar". Nunca borres el que dice "Actual".' -ForegroundColor Yellow
@@ -4426,12 +4426,12 @@ function Initialize-Audio { if (-not ('MGAudio' -as [type])) { Add-Type -TypeDef
 function T-AudioRepair {
     Write-Section 'Reparar el audio (no hay sonido)'
     $devs = @(Get-CimInstance Win32_SoundDevice -ErrorAction SilentlyContinue)
-    if ($devs.Count -eq 0) { Write-Host '  No hay tarjetas de sonido instaladas: falta el driver de audio (usa la opcion 71 o 49).' -ForegroundColor Red }
+    if ($devs.Count -eq 0) { Write-Host '  No hay tarjetas de sonido instaladas: falta el driver de audio (usa la opcion 73 o 49).' -ForegroundColor Red }
     foreach ($d in $devs) {
         $col = 'Green'; if ([string]$d.Status -ne 'OK') { $col = 'Red' }
         Write-Host ('  Tarjeta de sonido: ' + $d.Name + '   [' + $d.Status + ']') -ForegroundColor $col
     }
-    if (@($devs | Where-Object { [string]$_.Status -ne 'OK' }).Count -gt 0) { Write-Host '  Una tarjeta tiene problemas: reinstala su driver (opcion 71 muestra cual falla).' -ForegroundColor Yellow }
+    if (@($devs | Where-Object { [string]$_.Status -ne 'OK' }).Count -gt 0) { Write-Host '  Una tarjeta tiene problemas: reinstala su driver (opcion 73 muestra cual falla).' -ForegroundColor Yellow }
 
     if ((Get-SvcStartMode 'Audiosrv') -eq 'Disabled') { Step 'Volver a habilitar el servicio de audio (estaba deshabilitado)' { Set-Service -Name Audiosrv -StartupType Automatic -ErrorAction Stop } }
     if ((Get-SvcStartMode 'AudioEndpointBuilder') -eq 'Disabled') { Step 'Volver a habilitar el servicio de dispositivos de audio' { Set-Service -Name AudioEndpointBuilder -StartupType Automatic -ErrorAction Stop } }
@@ -4648,6 +4648,125 @@ function T-BiosInfo {
     if (Confirm-Action 'Abrir la pagina de soporte del fabricante?') { Start-Process $url }
 }
 
+# ---------- Salud del disco (SMART) ----------
+function T-DiskHealth {
+    Write-Section 'Salud del disco (SMART)'
+    if (-not (Test-Cmd 'Get-PhysicalDisk')) { Write-Host '  Este Windows no permite leer la salud de los discos (se necesita Windows 8 o superior).' -ForegroundColor Yellow; return }
+    $discos = @(Get-PhysicalDisk -ErrorAction SilentlyContinue | Sort-Object { [int]$_.DeviceId })
+    if ($discos.Count -eq 0) { Write-Host '  No se detectaron discos.' -ForegroundColor Yellow; return }
+    $peor = 'OK'
+    foreach ($d in $discos) {
+        $rc = $null
+        try { $rc = $d | Get-StorageReliabilityCounter -ErrorAction Stop } catch {}
+        $salud = [string]$d.HealthStatus
+        $saludTxt = $salud; $col = 'Green'
+        if ($salud -eq 'Healthy') { $saludTxt = 'Saludable' }
+        elseif ($salud -eq 'Warning') { $saludTxt = 'ADVERTENCIA'; $col = 'Yellow' }
+        elseif ($salud -eq 'Unhealthy') { $saludTxt = 'FALLANDO'; $col = 'Red' }
+        $estado = 'OK'
+        if ($salud -eq 'Unhealthy') { $estado = 'CRITICO' } elseif ($salud -eq 'Warning') { $estado = 'ATENCION' }
+        Write-Host ''
+        Write-Host ('  Disco ' + $d.DeviceId + ': ' + ([string]$d.FriendlyName).Trim() + '  (' + (Format-DiskSize ([double]$d.Size)) + ', ' + [string]$d.BusType + ')') -ForegroundColor White
+        Write-Host ('    Estado general      : ' + $saludTxt) -ForegroundColor $col
+        if ($rc) {
+            if ($null -ne $rc.Wear) {
+                $w = [int]$rc.Wear
+                $wCol = 'Gray'; if ($w -ge 90) { $wCol = 'Red'; $estado = 'CRITICO' } elseif ($w -ge 80) { $wCol = 'Yellow'; if ($estado -eq 'OK') { $estado = 'ATENCION' } }
+                Write-Host ('    Desgaste            : ' + $w + ' % usado') -ForegroundColor $wCol
+            }
+            if ($rc.Temperature) {
+                $t = [int]$rc.Temperature
+                $tCol = 'Gray'; if ($t -ge 70) { $tCol = 'Red'; $estado = 'CRITICO' } elseif ($t -ge 60) { $tCol = 'Yellow'; if ($estado -eq 'OK') { $estado = 'ATENCION' } }
+                Write-Host ('    Temperatura         : ' + $t + ' C') -ForegroundColor $tCol
+            }
+            if ($null -ne $rc.PowerOnHours) { Write-Host ('    Horas encendido     : ' + ('{0:N0}' -f [double]$rc.PowerOnHours) + ' h') -ForegroundColor Gray }
+            if ($null -ne $rc.ReadErrorsUncorrected) {
+                $re = [int]$rc.ReadErrorsUncorrected
+                $reCol = 'Gray'; if ($re -gt 0) { $reCol = 'Red'; $estado = 'CRITICO' }
+                Write-Host ('    Errores de lectura  : ' + $re + ' no corregibles') -ForegroundColor $reCol
+            }
+            if ($null -ne $rc.WriteErrorsUncorrected) {
+                $we = [int]$rc.WriteErrorsUncorrected
+                $weCol = 'Gray'; if ($we -gt 0) { $weCol = 'Red'; $estado = 'CRITICO' }
+                Write-Host ('    Errores de escritura: ' + $we + ' no corregibles') -ForegroundColor $weCol
+            }
+        }
+        else {
+            Write-Host '    Detalle SMART       : no disponible para este disco (algunos discos USB no lo informan).' -ForegroundColor DarkGray
+        }
+        if ($estado -eq 'CRITICO') { Write-Host '    Veredicto           : CRITICO. Respalda los archivos ya (opcion 42) y cambia el disco pronto.' -ForegroundColor Red }
+        elseif ($estado -eq 'ATENCION') { Write-Host '    Veredicto           : ATENCION. Respalda los archivos importantes y vigila este disco.' -ForegroundColor Yellow }
+        else { Write-Host '    Veredicto           : OK' -ForegroundColor Green }
+        Write-Log ('SMART ' + $d.DeviceId + ' ' + ([string]$d.FriendlyName).Trim() + ': ' + $estado + ' | salud ' + $salud)
+        if ($estado -eq 'CRITICO') { $peor = 'CRITICO' } elseif ($estado -eq 'ATENCION' -and $peor -ne 'CRITICO') { $peor = 'ATENCION' }
+    }
+    Write-Host ''
+    if ($peor -eq 'OK') { Write-Host '  Todos los discos estan bien.' -ForegroundColor Green }
+    elseif ($peor -eq 'CRITICO') { Write-Host '  Resultado general: CRITICO. El detalle esta arriba.' -ForegroundColor Red }
+    else { Write-Host '  Resultado general: ATENCION. El detalle esta arriba.' -ForegroundColor Yellow }
+}
+
+# ---------- Temperaturas (procesador, grafica y discos) ----------
+function T-Temperaturas {
+    Write-Section 'Temperaturas: procesador, grafica y discos'
+    $avisos = 0
+    # Procesador: Windows solo lo ve si el fabricante lo expone (muchas laptops y PCs no)
+    $cpuC = $null
+    try {
+        $zonas = @(Get-CimInstance -Namespace 'root\wmi' -ClassName MSAcpi_ThermalZoneTemperature -ErrorAction Stop)
+        foreach ($z in $zonas) {
+            $c = [math]::Round(([double]$z.CurrentTemperature / 10) - 273.15, 1)
+            if ($c -gt 0 -and ($null -eq $cpuC -or $c -gt $cpuC)) { $cpuC = $c }
+        }
+    } catch {}
+    if ($null -ne $cpuC) {
+        $col = 'Green'; if ($cpuC -ge 90) { $col = 'Red'; $avisos += 2 } elseif ($cpuC -ge 80) { $col = 'Yellow'; $avisos += 1 }
+        Write-Host ('  Procesador : ' + $cpuC + ' C') -ForegroundColor $col
+        Write-Log ('Temperatura procesador: ' + $cpuC + ' C')
+    }
+    else {
+        Write-Host '  Procesador : no disponible (el equipo no informa su temperatura a Windows).' -ForegroundColor DarkGray
+    }
+    # Grafica: NVIDIA se lee con nvidia-smi; AMD e Intel casi nunca se exponen a Windows
+    $gpuC = $null
+    if (Test-Cmd 'nvidia-smi') {
+        try { $g = @(& nvidia-smi --query-gpu=temperature.gpu --format=csv,noheader 2>$null)[0]; if ([string]$g -match '^\s*\d+') { $gpuC = [double]([string]$g).Trim() } } catch {}
+    }
+    if ($null -ne $gpuC) {
+        $col = 'Green'; if ($gpuC -ge 90) { $col = 'Red'; $avisos += 2 } elseif ($gpuC -ge 80) { $col = 'Yellow'; $avisos += 1 }
+        Write-Host ('  Grafica    : ' + $gpuC + ' C (NVIDIA)') -ForegroundColor $col
+        Write-Log ('Temperatura grafica: ' + $gpuC + ' C')
+    }
+    else {
+        Write-Host '  Grafica    : no disponible (solo se lee en tarjetas NVIDIA con su programa instalado).' -ForegroundColor DarkGray
+    }
+    # Discos
+    $discos = @(); if (Test-Cmd 'Get-PhysicalDisk') { $discos = @(Get-PhysicalDisk -ErrorAction SilentlyContinue | Sort-Object { [int]$_.DeviceId }) }
+    foreach ($d in $discos) {
+        $t = $null
+        try { $rc = $d | Get-StorageReliabilityCounter -ErrorAction Stop; if ($rc.Temperature) { $t = [int]$rc.Temperature } } catch {}
+        $nom = ([string]$d.FriendlyName).Trim()
+        if ($null -ne $t) {
+            $col = 'Green'; if ($t -ge 70) { $col = 'Red'; $avisos += 2 } elseif ($t -ge 60) { $col = 'Yellow'; $avisos += 1 }
+            Write-Host ('  Disco ' + $d.DeviceId + '    : ' + $t + ' C  (' + $nom + ')') -ForegroundColor $col
+            Write-Log ('Temperatura disco ' + $d.DeviceId + ': ' + $t + ' C')
+        }
+        else {
+            Write-Host ('  Disco ' + $d.DeviceId + '    : no disponible  (' + $nom + ')') -ForegroundColor DarkGray
+        }
+    }
+    Write-Host ''
+    $lecturas = 0
+    if ($null -ne $cpuC) { $lecturas++ }
+    if ($null -ne $gpuC) { $lecturas++ }
+    foreach ($d in $discos) { try { $rc2 = $d | Get-StorageReliabilityCounter -ErrorAction Stop; if ($rc2.Temperature) { $lecturas++ } } catch {} }
+    if ($lecturas -eq 0) { Write-Host '  No se pudo leer ninguna temperatura en este equipo. Prueba de nuevo con el programa abierto como administrador.' -ForegroundColor Yellow }
+    elseif ($avisos -eq 0) { Write-Host '  Ninguna temperatura esta alta.' -ForegroundColor Green }
+    elseif ($avisos -ge 2) { Write-Host '  Hay temperaturas altas. Limpia las rejillas y ventiladores, pon el equipo sobre una superficie plana y revisa que no este en un lugar cerrado.' -ForegroundColor Red }
+    else { Write-Host '  Hay temperaturas en zona de precaucion. Vigila el equipo y revisa la ventilacion.' -ForegroundColor Yellow }
+}
+
+
 # ---------- 82: encendidos y apagados inesperados ----------
 function T-PowerEvents {
     Write-Section 'Encendidos, apagados y reinicios inesperados (ultimos 30 dias)'
@@ -4691,8 +4810,8 @@ function T-PowerEvents {
         Write-Host '  Se apaga solo con frecuencia. Revisa en este orden:' -ForegroundColor Yellow
         Write-Host '   - Fuente de poder o cargador, y la conexion electrica (regulador / no-break).' -ForegroundColor Yellow
         Write-Host '   - Temperatura: polvo en ventiladores y pasta termica (se apaga al calentarse).' -ForegroundColor Yellow
-        if ($bsod -gt 0) { Write-Host '   - Pantallas azules: opcion 56 para ver la causa, y 33 para probar la RAM.' -ForegroundColor Yellow }
-        Write-Host '   - Bateria gastada en laptops: opcion 51.' -ForegroundColor Yellow
+        if ($bsod -gt 0) { Write-Host '   - Pantallas azules: opcion 58 para ver la causa, y 33 para probar la RAM.' -ForegroundColor Yellow }
+        Write-Host '   - Bateria gastada en laptops: opcion 53.' -ForegroundColor Yellow
     }
 }
 
@@ -4737,7 +4856,7 @@ function T-Migrate {
                 'MIGRACION - MG Toolkit',
                 ('Equipo viejo: ' + $env:COMPUTERNAME + '   Fecha: ' + (Get-Date -Format 'dd/MM/yyyy HH:mm')),
                 '',
-                'EN EL EQUIPO NUEVO: abre MG Toolkit > opcion 81 > 2 y escribe la ruta de esta carpeta.',
+                'EN EL EQUIPO NUEVO: abre MG Toolkit > opcion 83 > 2 y escribe la ruta de esta carpeta.',
                 'Reinstala los programas, las redes WiFi, los drivers (mismo modelo) y copia los archivos sin reemplazar nada.',
                 'La carpeta WiFi tiene contrasenas visibles: borrala al terminar.')
             Write-Host ''
@@ -5259,7 +5378,7 @@ function Show-Header {
     Write-Host ('   +' + ('-' * $anchoCaja) + '+') -ForegroundColor DarkCyan
     Write-Host ('   Equipo: ' + $env:COMPUTERNAME + '   |   RAM libre: ' + $ram.Libre + ' de ' + $ram.Total + ' GB   |   Libre en ' + $env:SystemDrive + ' ' + (Format-Size $c.Free)) -ForegroundColor Gray
     if ($global:DryRun) { Write-Host '   MODO SIMULACION ACTIVADO: solo muestra lo que haria, no cambia nada ' -ForegroundColor Black -BackgroundColor Yellow }
-    if (Get-SafeBootState) { Write-Host '   ATENCION: el equipo arranca siempre en MODO SEGURO. Para volver a normal: opcion 88 y luego 3 ' -ForegroundColor Black -BackgroundColor Yellow }
+    if (Get-SafeBootState) { Write-Host '   ATENCION: el equipo arranca siempre en MODO SEGURO. Para volver a normal: opcion 90 y luego 3 ' -ForegroundColor Black -BackgroundColor Yellow }
 }
 
 function Write-Group([string]$t) { Write-Host ''; Write-Host ('   ' + $t) -ForegroundColor Cyan }
@@ -6517,7 +6636,7 @@ function T-EnergyReports {
     }
     if ($want -contains '3' -and -not (Test-Cancel)) {
         if (-not $global:IsWin81) { Show-NotSupported 'El estudio de suspension' }
-        elseif (-not (Test-ModernStandby)) { Write-Host '  Este equipo no usa "espera moderna", asi que Windows no hace estudio de suspension.' -ForegroundColor DarkGray; Write-Host '  Para ver que lo despierta o no lo deja suspender, usa la opcion 74.' -ForegroundColor DarkGray }
+        elseif (-not (Test-ModernStandby)) { Write-Host '  Este equipo no usa "espera moderna", asi que Windows no hace estudio de suspension.' -ForegroundColor DarkGray; Write-Host '  Para ver que lo despierta o no lo deja suspender, usa la opcion 76.' -ForegroundColor DarkGray }
         elseif ($global:DryRun) { Write-Host '  [SIM] powercfg /sleepstudy' -ForegroundColor DarkYellow }
         else {
             $f = Join-Path $global:LogDir ('Suspension_' + $env:COMPUTERNAME + '_' + (Get-Date -Format 'yyyy-MM-dd_HH-mm') + '.html')
@@ -7438,7 +7557,7 @@ function Publish-Report([int]$score, [string]$label) {
         $dTxt = 'Igual que'; $col = 'Gray'
         if ($cmp.Delta -gt 0) { $dTxt = '+' + $cmp.Delta + ' puntos desde'; $col = 'Green' } elseif ($cmp.Delta -lt 0) { $dTxt = [string]$cmp.Delta + ' puntos desde'; $col = 'Red' }
         Write-Host ''
-        Write-Host ('  HISTORIAL: ' + $dTxt + ' el analisis del ' + $cmp.Old.Fecha.ToString('dd/MM/yyyy HH:mm') + ' (' + @($cmp.Fixed).Count + ' arreglado(s), ' + @($cmp.NewProblems).Count + ' nuevo(s)). Detalle en la opcion 60.') -ForegroundColor $col
+        Write-Host ('  HISTORIAL: ' + $dTxt + ' el analisis del ' + $cmp.Old.Fecha.ToString('dd/MM/yyyy HH:mm') + ' (' + @($cmp.Fixed).Count + ' arreglado(s), ' + @($cmp.NewProblems).Count + ' nuevo(s)). Detalle en la opcion 62.') -ForegroundColor $col
     }
     $path = Write-HtmlReport $score $label $inv $rel $hist $cmp $cur
     Save-HistorySnapshot $cur
@@ -7818,48 +7937,50 @@ function Get-MenuSecciones {
         (New-MI '49' 'Seguridad avanzada (puertos, SMBv1, cuentas)')))
     [void]$S.Add(@((New-MH 'INFORMACION'),
         (New-MI '50' 'Ficha tecnica completa del equipo'),
-        (New-MI '51' 'Reporte de bateria'),
-        (New-MI '52' 'Ver si Windows esta activado'),
-        (New-MI '53' 'Contrasenas y reporte de WiFi'),
-        (New-MI '54' 'Clave de producto de Windows'),
-        (New-MI '55' 'Lista de programas instalados'),
-        (New-MI '56' 'Historial de fallos y pantallas azules'),
-        (New-MI '57' 'Ver si Office esta activado'),
-        (New-MI '58' 'BIOS y soporte del fabricante'),
-        (New-MI '59' 'Encendidos y apagados inesperados'),
-        (New-MI '60' 'Historial de analisis (antes y despues)'),
-        (New-MI '61' 'Informes de energia (bateria, consumo)')))
+        (New-MI '51' 'Salud del disco (SMART)'),
+        (New-MI '52' 'Temperaturas: CPU, GPU y discos'),
+        (New-MI '53' 'Reporte de bateria'),
+        (New-MI '54' 'Ver si Windows esta activado'),
+        (New-MI '55' 'Contrasenas y reporte de WiFi'),
+        (New-MI '56' 'Clave de producto de Windows'),
+        (New-MI '57' 'Lista de programas instalados'),
+        (New-MI '58' 'Historial de fallos y pantallas azules'),
+        (New-MI '59' 'Ver si Office esta activado'),
+        (New-MI '60' 'BIOS y soporte del fabricante'),
+        (New-MI '61' 'Encendidos y apagados inesperados'),
+        (New-MI '62' 'Historial de analisis (antes y despues)'),
+        (New-MI '63' 'Informes de energia (bateria, consumo)')))
     [void]$S.Add(@((New-MH 'REPARACION'),
-        (New-MI '62' 'Reparar archivos de Windows'),
-        (New-MI '63' 'Revisar errores del disco'),
-        (New-MI '64' 'Optimizar el disco'),
-        (New-MI '65' 'Reparar internet / red'),
-        (New-MI '66' 'Reparar Windows Update'),
-        (New-MI '67' 'Destrabar la impresora'),
-        (New-MI '68' 'Reiniciar servicios trabados'),
-        (New-MI '69' 'Restablecer el firewall'),
-        (New-MI '70' 'Probar la memoria RAM'),
-        (New-MI '71' 'Dispositivos con problemas'),
-        (New-MI '72' 'Reparar la busqueda de Windows'),
-        (New-MI '73' 'Reparar iconos y miniaturas'),
-        (New-MI '74' 'Problemas de suspension y energia'),
-        (New-MI '75' 'Reparar el arranque de Windows'),
-        (New-MI '76' 'Reparar la Tienda y sus apps'),
-        (New-MI '77' 'Reparar Office'),
-        (New-MI '78' 'Reparar el audio (sin sonido)'),
-        (New-MI '79' 'Quitar dispositivos fantasma'),
-        (New-MI '80' 'Reparar perfil temporal de usuario')))
+        (New-MI '64' 'Reparar archivos de Windows'),
+        (New-MI '65' 'Revisar errores del disco'),
+        (New-MI '66' 'Optimizar el disco'),
+        (New-MI '67' 'Reparar internet / red'),
+        (New-MI '68' 'Reparar Windows Update'),
+        (New-MI '69' 'Destrabar la impresora'),
+        (New-MI '70' 'Reiniciar servicios trabados'),
+        (New-MI '71' 'Restablecer el firewall'),
+        (New-MI '72' 'Probar la memoria RAM'),
+        (New-MI '73' 'Dispositivos con problemas'),
+        (New-MI '74' 'Reparar la busqueda de Windows'),
+        (New-MI '75' 'Reparar iconos y miniaturas'),
+        (New-MI '76' 'Problemas de suspension y energia'),
+        (New-MI '77' 'Reparar el arranque de Windows'),
+        (New-MI '78' 'Reparar la Tienda y sus apps'),
+        (New-MI '79' 'Reparar Office'),
+        (New-MI '80' 'Reparar el audio (sin sonido)'),
+        (New-MI '81' 'Quitar dispositivos fantasma'),
+        (New-MI '82' 'Reparar perfil temporal de usuario')))
     [void]$S.Add(@((New-MH 'TECNICO'),
-        (New-MI '81' 'Migrar a otro equipo'),
-        (New-MI '82' 'Hoja de servicio para el cliente')))
+        (New-MI '83' 'Migrar a otro equipo'),
+        (New-MI '84' 'Hoja de servicio para el cliente')))
     [void]$S.Add(@((New-MH 'OTROS'),
-        (New-MI '83' 'Mantenimiento automatico semanal'),
-        (New-MI '84' ('Modo simulacion: ' + $sim)),
-        (New-MI '85' 'Abrir carpeta de informes'),
-        (New-MI '86' 'Opciones avanzadas'),
-        (New-MI '87' 'Ver el manual'),
-        (New-MI '88' 'Reiniciar en modo seguro / BIOS'),
-        (New-MI '89' 'Herramientas de Windows (atajos)'),
+        (New-MI '85' 'Mantenimiento automatico semanal'),
+        (New-MI '86' ('Modo simulacion: ' + $sim)),
+        (New-MI '87' 'Abrir carpeta de informes'),
+        (New-MI '88' 'Opciones avanzadas'),
+        (New-MI '89' 'Ver el manual'),
+        (New-MI '90' 'Reiniciar en modo seguro / BIOS'),
+        (New-MI '91' 'Herramientas de Windows (atajos)'),
         (New-MI '0' 'Salir')))
     return ,$S
 }
@@ -7928,24 +8049,26 @@ while ($true) {
             '41' { Invoke-Task 'Punto de restauracion' { X-Restore } }
             '42' { Invoke-Task 'Respaldar archivos del usuario' { T-BackupFiles } }
             '43' { Invoke-Task 'Respaldar / restaurar drivers' { T-Drivers } }
-            '62' { Invoke-Task 'Reparar archivos de Windows' { M3-DISM; M3-SFC } }
-            '63' { Invoke-Task 'Revisar errores del disco' { M3-Chkdsk } }
-            '64' { Invoke-Task 'Optimizar el disco' { M3-Defrag } }
-            '65' { Invoke-Task 'Reparar internet / red' { M3-Network } }
-            '66' { Invoke-Task 'Reparar Windows Update' { T-WUReset } }
-            '67' { Invoke-Task 'Destrabar la impresora' { T-Printer } }
-            '68' { Invoke-Task 'Reiniciar servicios trabados' { M3-Services } }
-            '69' { Invoke-Task 'Restablecer firewall' { M3-Firewall } }
-            '70' { Invoke-Task 'Probar la memoria RAM' { X-RamDiag } -Simple }
+            '64' { Invoke-Task 'Reparar archivos de Windows' { M3-DISM; M3-SFC } }
+            '65' { Invoke-Task 'Revisar errores del disco' { M3-Chkdsk } }
+            '66' { Invoke-Task 'Optimizar el disco' { M3-Defrag } }
+            '67' { Invoke-Task 'Reparar internet / red' { M3-Network } }
+            '68' { Invoke-Task 'Reparar Windows Update' { T-WUReset } }
+            '69' { Invoke-Task 'Destrabar la impresora' { T-Printer } }
+            '70' { Invoke-Task 'Reiniciar servicios trabados' { M3-Services } }
+            '71' { Invoke-Task 'Restablecer firewall' { M3-Firewall } }
+            '72' { Invoke-Task 'Probar la memoria RAM' { X-RamDiag } -Simple }
             '50' { Invoke-Task 'Ficha tecnica del equipo' { T-Inventory } -Simple }
-            '51' { Invoke-Task 'Reporte de bateria' { X-Battery } -Simple }
-            '52' { Invoke-Task 'Activacion de Windows' { M3-Activation } -Simple }
-            '53' { Invoke-Task 'Redes WiFi' { T-Wifi } -Simple }
-            '83' { Invoke-Task 'Mantenimiento automatico semanal' { T-Schedule } -Simple }
-            '84' { $global:DryRun = -not $global:DryRun; Write-Log ('Modo simulacion: ' + $global:DryRun) }
-            '85' { Start-Process explorer.exe $global:LogDir }
-            '86' { Show-Advanced }
-            '87' { Open-Manual }
+            '51' { Invoke-Task 'Salud del disco (SMART)' { T-DiskHealth } -Simple }
+            '52' { Invoke-Task 'Temperaturas (procesador, grafica, discos)' { T-Temperaturas } -Simple }
+            '53' { Invoke-Task 'Reporte de bateria' { X-Battery } -Simple }
+            '54' { Invoke-Task 'Activacion de Windows' { M3-Activation } -Simple }
+            '55' { Invoke-Task 'Redes WiFi' { T-Wifi } -Simple }
+            '85' { Invoke-Task 'Mantenimiento automatico semanal' { T-Schedule } -Simple }
+            '86' { $global:DryRun = -not $global:DryRun; Write-Log ('Modo simulacion: ' + $global:DryRun) }
+            '87' { Start-Process explorer.exe $global:LogDir }
+            '88' { Show-Advanced }
+            '89' { Open-Manual }
             '30' { Invoke-Task 'Probar internet' { T-SpeedTest } -Simple }
             '31' { Invoke-Task 'Cambiar DNS' { T-DNS } }
             '32' { Invoke-Task 'Programas conectados a internet' { T-Connections } -Simple }
@@ -7953,20 +8076,20 @@ while ($true) {
             '34' { Invoke-Task 'Revisar proxy' { T-Proxy } }
             '35' { Invoke-Task 'Sincronizar la hora' { T-Time } }
             '27' { Invoke-Task 'Actualizar drivers' { T-DriverUpdates } }
-            '54' { Invoke-Task 'Clave de producto' { T-ProductKey } -Simple }
-            '55' { Invoke-Task 'Programas instalados' { T-ProgramsList } -Simple }
-            '88' { Invoke-Task 'Reiniciar en modo especial' { T-Reboot } -Simple }
-            '89' { T-WinTools }
+            '56' { Invoke-Task 'Clave de producto' { T-ProductKey } -Simple }
+            '57' { Invoke-Task 'Programas instalados' { T-ProgramsList } -Simple }
+            '90' { Invoke-Task 'Reiniciar en modo especial' { T-Reboot } -Simple }
+            '91' { T-WinTools }
             '28' { Invoke-Task 'Compatibilidad con Windows 11' { T-Win11Check } -Simple }
-            '56' { Invoke-Task 'Historial de fallos' { T-CrashHistory } -Simple }
-            '71' { Invoke-Task 'Dispositivos con problemas' { T-Devices } -Simple }
+            '58' { Invoke-Task 'Historial de fallos' { T-CrashHistory } -Simple }
+            '73' { Invoke-Task 'Dispositivos con problemas' { T-Devices } -Simple }
             '11' { Invoke-Task 'Que ocupa el disco' { T-DiskUsage } -Simple }
             '12' { Invoke-Task 'Buscar archivos duplicados' { T-Duplicates } -Simple }
-            '72' { Invoke-Task 'Reparar la busqueda de Windows' { T-SearchRepair } }
-            '73' { Invoke-Task 'Reparar iconos y miniaturas' { T-IconRepair } }
-            '74' { Invoke-Task 'Suspension y energia' { T-PowerIssues } -Simple }
+            '74' { Invoke-Task 'Reparar la busqueda de Windows' { T-SearchRepair } }
+            '75' { Invoke-Task 'Reparar iconos y miniaturas' { T-IconRepair } }
+            '76' { Invoke-Task 'Suspension y energia' { T-PowerIssues } -Simple }
             '23' { Invoke-Task 'Inicio rapido de Windows' { T-FastStartup } }
-            '57' { Invoke-Task 'Activacion de Office' { T-OfficeStatus } -Simple }
+            '59' { Invoke-Task 'Activacion de Office' { T-OfficeStatus } -Simple }
             '44' { Invoke-Task 'Cuentas de usuario' { T-Users } -Simple }
             '45' { Invoke-Task 'BitLocker y clave de recuperacion' { T-BitLocker } -Simple }
             '46' { Invoke-Task 'Escritorio remoto' { T-RemoteDesktop } -Simple }
@@ -7976,22 +8099,22 @@ while ($true) {
             '37' { Invoke-Task 'Datos de red' { T-NetInfo } -Simple }
             '38' { Invoke-Task 'Pasar redes WiFi a otro equipo' { T-WifiTransfer } -Simple }
             '39' { Invoke-Task 'Unidades de red y carpetas compartidas' { T-NetShares } -Simple }
-            '75' { Invoke-Task 'Reparar el arranque de Windows' { T-BootRepair } -Simple }
-            '76' { Invoke-Task 'Reparar la Tienda y sus apps' { T-StoreRepair } }
-            '77' { Invoke-Task 'Reparar Office' { T-OfficeRepair } -Simple }
-            '78' { Invoke-Task 'Reparar el audio' { T-AudioRepair } }
-            '79' { Invoke-Task 'Quitar dispositivos fantasma' { T-GhostDevices } -Simple }
-            '80' { Invoke-Task 'Reparar perfil temporal' { T-TempProfile } -Simple }
+            '77' { Invoke-Task 'Reparar el arranque de Windows' { T-BootRepair } -Simple }
+            '78' { Invoke-Task 'Reparar la Tienda y sus apps' { T-StoreRepair } }
+            '79' { Invoke-Task 'Reparar Office' { T-OfficeRepair } -Simple }
+            '80' { Invoke-Task 'Reparar el audio' { T-AudioRepair } }
+            '81' { Invoke-Task 'Quitar dispositivos fantasma' { T-GhostDevices } -Simple }
+            '82' { Invoke-Task 'Reparar perfil temporal' { T-TempProfile } -Simple }
             '29' { Invoke-Task 'Desinstalar programas' { T-Uninstall } -Simple }
             '13' { Invoke-Task 'Borrar cache de Teams y Outlook' { T-AppCache } }
-            '58' { Invoke-Task 'BIOS y soporte del fabricante' { T-BiosInfo } -Simple }
-            '59' { Invoke-Task 'Encendidos y apagados' { T-PowerEvents } -Simple }
-            '81' { Invoke-Task 'Migrar a otro equipo' { T-Migrate } -Simple }
-            '82' { Invoke-Task 'Hoja de servicio' { T-ServiceSheet } -Simple }
+            '60' { Invoke-Task 'BIOS y soporte del fabricante' { T-BiosInfo } -Simple }
+            '61' { Invoke-Task 'Encendidos y apagados' { T-PowerEvents } -Simple }
+            '83' { Invoke-Task 'Migrar a otro equipo' { T-Migrate } -Simple }
+            '84' { Invoke-Task 'Hoja de servicio' { T-ServiceSheet } -Simple }
             '49' { Invoke-Task 'Seguridad avanzada' { T-SecurityAudit } -Simple }
             '22' { Invoke-Task 'Pruebas de rendimiento' { T-Benchmark } -Simple }
-            '60' { Invoke-Task 'Historial de analisis' { T-History } -Simple }
-            '61' { Invoke-Task 'Informes de energia' { T-EnergyReports } -Simple }
+            '62' { Invoke-Task 'Historial de analisis' { T-History } -Simple }
+            '63' { Invoke-Task 'Informes de energia' { T-EnergyReports } -Simple }
             '0'  { Write-Log 'Programa cerrado por el usuario'; exit 0 }
             default {
                 if ($op) { Write-Host ('   "' + $op + '" no es una opcion valida. Escribe solo el numero, por ejemplo: 4') -ForegroundColor Red; Start-Sleep -Seconds 2 }
@@ -8001,7 +8124,7 @@ while ($true) {
         # Un error inesperado ya no cierra el programa: se avisa y se vuelve al menu
         Write-Host ''
         Write-Host ('   Ocurrio un error inesperado: ' + $_.Exception.Message) -ForegroundColor Red
-        Write-Host '   El programa sigue abierto y vuelve al menu principal. El detalle quedo en el log (opcion 85).' -ForegroundColor Yellow
+        Write-Host '   El programa sigue abierto y vuelve al menu principal. El detalle quedo en el log (opcion 87).' -ForegroundColor Yellow
         Write-Log ('[ERROR INESPERADO] opcion ' + $op + ': ' + $_.Exception.Message + ' ' + $_.InvocationInfo.PositionMessage)
         Wait-Enter
     }
