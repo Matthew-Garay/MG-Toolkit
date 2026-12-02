@@ -1094,6 +1094,46 @@ function M4-Services {
 }
 
 # =====================================================================
+#   MODULO 5: ACELERAR INTELIGENTE (opcion 89)
+# =====================================================================
+# Procesador antiguo: Intel hasta 7a generacion, AMD anterior a Zen 2 (Ryzen 3000)
+function Test-OldCpu([string]$name) {
+    $n = [string]$name
+    if (-not $n) { return $false }
+    if ($n -match '(?i)Core\(TM\)2|Core 2 |\bAtom\b|Phenom|\bFX-|\bA(4|6|8|9|10|12)-\d|\bE[12]-\d') { return $true }
+    if ($n -match '(?i)\bi[3579](?:-|\s+CPU\s+|\s+)(\d{3,5})') {
+        $m = $matches[1]
+        if ($m.Length -eq 3) { return $true }
+        if ($m.Length -eq 4) { return ('234567'.Contains($m.Substring(0, 1))) }
+        return $false
+    }
+    if ($n -match '(?i)\bm[357]-(\d)Y') { return ([int]$matches[1] -le 7) }
+    if ($n -match '(?i)Pentium|Celeron') {
+        if ($n -match '(?i)\b(Gold|Silver)\b|\b[NJ][4-6]\d{3}\b|\b[6-8]\d{3}[A-Z]?\b') { return $false }
+        return $true
+    }
+    if ($n -match '(?i)Athlon') {
+        if ($n -match '(?i)\b(Gold|Silver)\b|\b\d{3,4}(GE|G|U|C)\b') { return $false }
+        return $true
+    }
+    if ($n -match '(?i)Ryzen\s+\d\s+(?:PRO\s+)?(\d)\d{3}') { return ([int]$matches[1] -le 2) }
+    return $false
+}
+
+# Perfil segun el hardware: Vieja (HDD, poca RAM o CPU antigua de pocos hilos), Laptop o Moderno
+function Get-SpeedProfile([hashtable]$facts) {
+    $why = @()
+    if ($facts.SystemDiskType -eq 'HDD') { $why += 'Windows esta en disco mecanico' }
+    if ([double]$facts.RamGB -gt 0 -and [double]$facts.RamGB -le 4) { $why += ('tiene ' + [math]::Round([double]$facts.RamGB) + ' GB de RAM') }
+    if ((Test-OldCpu $facts.CpuName) -and [int]$facts.CpuThreads -le 4) { $why += 'el procesador es antiguo y de pocos nucleos' }
+    if ($why.Count -gt 0) {
+        $m = $why -join ' y '
+        return @{ Perfil = 'Vieja'; Motivo = ($m.Substring(0, 1).ToUpper() + $m.Substring(1)) }
+    }
+    if ($facts.HasBattery) { return @{ Perfil = 'Laptop'; Motivo = 'Tiene bateria: es una laptop' } }
+    return @{ Perfil = 'Moderno'; Motivo = 'Disco SSD, RAM y procesador suficientes' }
+}
+# =====================================================================
 #   EXTRAS
 # =====================================================================
 function X-Restore {
