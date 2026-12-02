@@ -13,7 +13,7 @@ Funciona en **Windows 7, 8, 8.1, 10 y 11**.
 3. Al terminar, pulsa `ENTER` y vuelves al **menú principal**, también desde los submenús (opciones avanzadas y atajos). Para salir escribe `0`.
 4. Para **cancelar** una tarea larga (CHKDSK, antivirus, DISM…), pulsa `Ctrl+C`: se detiene lo que se estaba ejecutando, los pasos que faltan se saltan y vuelves al menú. El programa no se cierra.
 
-Si algo falla de forma inesperada, el programa muestra el error y vuelve al menú principal en vez de cerrarse. El detalle queda en el log (opción **85**).
+Si algo falla de forma inesperada, el programa muestra el error y vuelve al menú principal en vez de cerrarse. El detalle queda en el log (opción **87**).
 
 Cuando el programa pregunta, responde:
 
@@ -23,7 +23,7 @@ Cuando el programa pregunta, responde:
 | `T` | Sí a **todo** lo que queda, sin volver a preguntar |
 | `1,3,5` | Varios números de una lista |
 
-> **Primera vez en un equipo:** activa el **modo simulación (84)**. Muestra lo que haría sin cambiar nada.
+> **Primera vez en un equipo:** activa el **modo simulación (86)**. Muestra lo que haría sin cambiar nada.
 
 ## 2. Qué opción usar
 
@@ -32,43 +32,45 @@ Cuando el programa pregunta, responde:
 | Dejar el equipo perfecto sin estar encima | **1** (arregla, reinicia y sigue solo hasta llegar a 100) |
 | PC lenta | **4** para ver la causa, luego **2** (preguntando) o **3** (automático) |
 | Mantenimiento de un cliente | **3**: lo hace todo solo (30 a 90 min) y entrega un informe |
-| Antes de formatear | **42** archivos → **43** drivers → **53** claves WiFi → **54** clave de Windows → **55** lista de programas |
+| Antes de formatear | **42** archivos → **43** drivers → **55** claves WiFi → **56** clave de Windows → **57** lista de programas |
 | Después de formatear | **43** drivers → **24** actualizaciones → **27** drivers faltantes → **26** programas → **10** apps basura |
 | Virus | **40** (si alguno "no se pudo eliminar", usa el análisis sin conexión) |
 | Publicidad o páginas que llevan a otro sitio | **40** → **32** → **33** → **34** |
 | Internet lento | **30** para ver la causa → **31** si el DNS es lento |
 | "Conexión no segura" en todas las páginas | **35** (hora incorrecta) |
-| Sin internet | **30** → **65** y reinicia |
-| Virus que no se deja borrar | **88** → modo seguro → **40** |
+| Sin internet | **30** → **67** y reinicia |
+| Virus que no se deja borrar | **90** → modo seguro → **40** |
 | ¿Puede pasar a Windows 11? | **28** |
-| Se apaga solo o pantallas azules | **56** para ver la causa → **71** → **70** |
-| Algo no funciona (sonido, WiFi, USB) | **71** (dispositivos sin driver) |
-| No encuentra archivos o el menú Inicio no busca | **72** |
-| Iconos en blanco | **73** |
-| No se suspende o se enciende solo | **74** |
+| Se apaga solo o pantallas azules | **58** para ver la causa → **73** → **72** |
+| Algo no funciona (sonido, WiFi, USB) | **73** (dispositivos sin driver) |
+| No encuentra archivos o el menú Inicio no busca | **74** |
+| Iconos en blanco | **75** |
+| No se suspende o se enciende solo | **76** |
 | Fallos raros que no se van al apagar | **23** (desactivar inicio rápido) y reiniciar |
-| Impresora trabada | **67** |
-| Windows Update falla | **66** → reiniciar → **24** |
+| Impresora trabada | **69** |
+| Windows Update falla | **68** → reiniciar → **24** |
 | Disco lleno | **11** para ver qué ocupa → **5** → **12** → **8** |
-| Pantallas azules | **4** → **62** → **63** → **70** |
+| Pantallas azules | **4** → **64** → **65** → **72** |
 | Cambio de equipo del cliente | En el viejo **83 → 1**; en el nuevo **83 → 2** |
-| Entregar el equipo al cliente | **82** (hoja de servicio para imprimir o guardar en PDF) |
-| Se apaga o reinicia solo | **59** para ver cuándo y por qué → **56** → **51** |
-| Sin sonido | **78** |
-| Escritorio vacío / "perfil temporal" | **80** (desde otra cuenta de administrador) |
-| Outlook o Teams fallan | **13** → **77** |
-| La Tienda o la Calculadora no abren | **76** |
+| Entregar el equipo al cliente | **84** (hoja de servicio para imprimir o guardar en PDF) |
+| Se apaga o reinicia solo | **61** para ver cuándo y por qué → **58** → **53** |
+| Sin sonido | **80** |
+| Escritorio vacío / "perfil temporal" | **82** (desde otra cuenta de administrador) |
+| Outlook o Teams fallan | **13** → **79** |
+| La Tienda o la Calculadora no abren | **78** |
 | Antes de cambiar BIOS, disco o placa | **45** (guardar la clave de BitLocker) |
 | Pide contraseña una y otra vez (red, Outlook) | **47** |
-| Puerto COM ocupado o USB que no se reconoce | **79** |
+| Puerto COM ocupado o USB que no se reconoce | **81** |
 | Quién está conectado a la red | **36** |
 | Conectar `Z:` a una carpeta del servidor | **39** |
 | Datos completos del equipo (marca, modelo, piezas, serie) | **50** |
 | Quitar telemetría, anuncios, Bing, Copilot y widgets | **19** (se deshace con **21**) |
 | Revisar puertos abiertos, SMBv1, Escritorio remoto y cuentas | **49** |
 | Saber si un equipo es rápido o lento comparado con otros | **22** |
-| Ver qué mejoró desde la visita anterior | **60** |
-| La batería dura poco o gasta en suspensión | **61** |
+| Ver qué mejoró desde la visita anterior | **62** |
+| La batería dura poco o gasta en suspensión | **63** |
+| Ver si un disco va a fallar | **51** (desgaste, errores y temperatura de cada disco) |
+| El equipo se calienta o se apaga solo por calor | **52** |
 
 ## 3. Las opciones
 
@@ -125,21 +127,23 @@ Cuando el programa pregunta, responde:
 - **49** Seguridad avanzada: cifrado BitLocker, SMBv1 (el protocolo de WannaCry), Escritorio remoto sin autenticación a nivel de red, administradores, cuenta Administrador integrada, cuentas sin contraseña obligatoria y puertos abiertos con el programa que los abre. Ofrece corregir lo que se puede
 
 **Reparación**
-- **62** Reparar archivos de Windows (DISM + SFC)
-- **63** Revisar errores del disco (CHKDSK)
-- **64** Optimizar el disco
-- **65** Reparar internet (corta la conexión unos segundos; no borra una IP fija)
-- **66** Reparar Windows Update
-- **67** Destrabar la impresora
-- **68** Reiniciar servicios trabados (audio, impresión, red)
-- **69** Restablecer el firewall (borra las reglas de los programas)
-- **70** Probar la memoria RAM (reinicia el equipo)
-- **71** Dispositivos con problemas: los que no tienen driver o fallan, con su ID para buscar el driver
-- **72** Reparar la búsqueda de Windows (reconstruye el índice; tarda unas horas en segundo plano)
-- **73** Reparar iconos en blanco o equivocados (el escritorio parpadea unos segundos)
-- **74** Problemas de suspensión: qué impide que se suspenda, qué lo despertó, y un informe de energía
+- **64** Reparar archivos de Windows (DISM + SFC)
+- **65** Revisar errores del disco (CHKDSK)
+- **66** Optimizar el disco
+- **67** Reparar internet (corta la conexión unos segundos; no borra una IP fija)
+- **68** Reparar Windows Update
+- **69** Destrabar la impresora
+- **70** Reiniciar servicios trabados (audio, impresión, red)
+- **71** Restablecer el firewall (borra las reglas de los programas)
+- **72** Probar la memoria RAM (reinicia el equipo)
+- **73** Dispositivos con problemas: los que no tienen driver o fallan, con su ID para buscar el driver
+- **74** Reparar la búsqueda de Windows (reconstruye el índice; tarda unas horas en segundo plano)
+- **75** Reparar iconos en blanco o equivocados (el escritorio parpadea unos segundos)
+- **76** Problemas de suspensión: qué impide que se suspenda, qué lo despertó, y un informe de energía
 
-**Información:** **50** ficha técnica completa: fabricante, modelo, serie, placa, BIOS, TPM, procesador, cada módulo de RAM (marca, tipo, velocidad, ranura), discos (salud, temperatura, desgaste, horas), tarjetas gráficas, pantallas, red, batería (ciclos y desgaste), cámara, Bluetooth e impresoras. Se guarda en HTML, en JSON y en una tabla de Excel con todos los equipos revisados · **60** historial de análisis: compara dos revisiones y muestra qué se arregló y qué empeoró · **61** informes de energía: batería, consumo (60 s) y estudio de suspensión · **51** batería · **52** activación · **53** contraseñas WiFi · **54** clave de producto de Windows · **55** lista de programas instalados (se guarda en un archivo) · **56** historial de fallos: pantallas azules con su causa probable, apagados inesperados, errores del disco y programas que se cierran solos · **57** activación de Office (avisa si es una activación no original). Las claves y contraseñas solo se muestran en pantalla, nunca se guardan.
+**Información:** **50** ficha técnica completa: fabricante, modelo, serie, placa, BIOS, TPM, procesador, cada módulo de RAM (marca, tipo, velocidad, ranura), discos (salud, temperatura, desgaste, horas), tarjetas gráficas, pantallas, red, batería (ciclos y desgaste), cámara, Bluetooth e impresoras. Se guarda en HTML, en JSON y en una tabla de Excel con todos los equipos revisados · **62** historial de análisis: compara dos revisiones y muestra qué se arregló y qué empeoró · **63** informes de energía: batería, consumo (60 s) y estudio de suspensión · **53** batería · **54** activación · **55** contraseñas WiFi · **56** clave de producto de Windows · **57** lista de programas instalados (se guarda en un archivo) · **58** historial de fallos: pantallas azules con su causa probable, apagados inesperados, errores del disco y programas que se cierran solos · **59** activación de Office (avisa si es una activación no original). Las claves y contraseñas solo se muestran en pantalla, nunca se guardan.
+- **51** Salud del disco (SMART): estado de cada disco, desgaste, horas de uso y errores de lectura o escritura. Si Windows marca un disco como fallando, lo muestra en rojo y pide respaldar ya.
+- **52** Temperaturas: procesador y gráfica, cuando Windows las informa (la gráfica NVIDIA se lee con su programa instalado), y la temperatura de cada disco. Lo que el equipo no informa aparece como "no disponible".
 
 **Herramientas de técnico (nuevas en v1.1)**
 
@@ -156,26 +160,26 @@ Cuando el programa pregunta, responde:
 - **39** Unidades de red (`Z:` = `\\SERVIDOR\Carpeta`, con usuario y contraseña) y compartir o dejar de compartir carpetas de este equipo
 
 *Reparación*
-- **75** Arranque de Windows: guarda una copia y reconstruye los archivos de inicio (suspende BitLocker por un reinicio), activa el entorno de recuperación y trae una guía para cuando Windows no arranca
-- **76** Tienda de Microsoft: limpiar su caché, reinstalarla o volver a registrar todas las apps
-- **77** Office: reparación rápida o en línea, Outlook en modo seguro y restablecer su vista
-- **78** Audio: reinicia los servicios de sonido, quita el silencio y sube el volumen si está en cero
-- **79** Dispositivos fantasma: quita los que ya no están conectados (Windows 10 2004 o superior)
-- **80** Perfil temporal: recupera el perfil original `.bak` (guarda una copia del registro antes). Hay que hacerlo desde **otra** cuenta de administrador
+- **77** Arranque de Windows: guarda una copia y reconstruye los archivos de inicio (suspende BitLocker por un reinicio), activa el entorno de recuperación y trae una guía para cuando Windows no arranca
+- **78** Tienda de Microsoft: limpiar su caché, reinstalarla o volver a registrar todas las apps
+- **79** Office: reparación rápida o en línea, Outlook en modo seguro y restablecer su vista
+- **80** Audio: reinicia los servicios de sonido, quita el silencio y sube el volumen si está en cero
+- **81** Dispositivos fantasma: quita los que ya no están conectados (Windows 10 2004 o superior)
+- **82** Perfil temporal: recupera el perfil original `.bak` (guarda una copia del registro antes). Hay que hacerlo desde **otra** cuenta de administrador
 
 *Programas e información*
 - **29** Desinstalar programas: busca por nombre y desinstala con winget o con el desinstalador del programa
 - **13** Caché de Teams y Outlook: no borra correos, chats ni contactos; Teams pedirá iniciar sesión de nuevo
-- **58** BIOS: versión, fecha, número de serie, arranque seguro, TPM y la página de soporte del fabricante
-- **59** Encendidos y apagados de los últimos 30 días, con los inesperados y su posible causa
+- **60** BIOS: versión, fecha, número de serie, arranque seguro, TPM y la página de soporte del fabricante
+- **61** Encendidos y apagados de los últimos 30 días, con los inesperados y su posible causa
 
 *Técnico*
-- **81** Migrar a otro equipo: en el viejo guarda en una USB la lista de programas (y su reinstalación con winget), las redes WiFi, impresoras, unidades de red, drivers y archivos; en el nuevo lo restaura todo sin reemplazar archivos existentes
-- **82** Hoja de servicio: con el cliente, el problema, las tareas hechas en la sesión, el estado antes y después y espacio para firmas. Se abre en el navegador para imprimirla o guardarla en PDF
+- **83** Migrar a otro equipo: en el viejo guarda en una USB la lista de programas (y su reinstalación con winget), las redes WiFi, impresoras, unidades de red, drivers y archivos; en el nuevo lo restaura todo sin reemplazar archivos existentes
+- **84** Hoja de servicio: con el cliente, el problema, las tareas hechas en la sesión, el estado antes y después y espacio para firmas. Se abre en el navegador para imprimirla o guardarla en PDF
 
-**Otros:** **83** mantenimiento semanal automático · **84** modo simulación · **85** carpeta de informes · **86** opciones avanzadas · **87** este manual · **88** reiniciar en modo seguro, BIOS u opciones avanzadas (y volver a normal) · **89** atajos a 22 herramientas de Windows (dispositivos, eventos, discos, servicios…)
+**Otros:** **85** mantenimiento semanal automático · **86** modo simulación · **87** carpeta de informes · **88** opciones avanzadas · **89** este manual · **90** reiniciar en modo seguro, BIOS u opciones avanzadas (y volver a normal) · **91** atajos a 22 herramientas de Windows (dispositivos, eventos, discos, servicios…)
 
-> Si usas el **modo seguro (88)**, el equipo arrancará así cada vez hasta que vuelvas a normal con **88 → 3**. El menú muestra un aviso mientras esté activo.
+> Si usas el **modo seguro (90)**, el equipo arrancará así cada vez hasta que vuelvas a normal con **88 → 3**. El menú muestra un aviso mientras esté activo.
 
 ## 4. El informe
 
@@ -223,24 +227,24 @@ El programa detecta la versión de Windows y se adapta solo. En las versiones an
 
 | Función | Windows 7 | Windows 8 / 8.1 |
 |---|---|---|
-| Reparar Windows (opción 62) | Solo SFC (DISM no existe) | Completo |
-| Optimizar disco (64) | Solo analiza, para no desgastar un SSD | Completo |
+| Reparar Windows (opción 64) | Solo SFC (DISM no existe) | Completo |
+| Optimizar disco (66) | Solo analiza, para no desgastar un SSD | Completo |
 | Antivirus (40) | Usa Microsoft Security Essentials, si está instalado | Defender |
 | Quitar apps basura (10) | No aplica (no hay Tienda) | Sí |
 | Respaldar drivers (43) | No: descárgalos de la web del fabricante | Solo 8.1 |
 | Actualizar e instalar programas (25, 26) | Muestra los enlaces de descarga | Muestra los enlaces de descarga |
 | Reporte de batería y de WiFi | No | Sí |
-| Entrar a la BIOS / opciones avanzadas (88) | No: pulsa F2, Supr o F8 al encender | Sí |
-| Clave de producto en la BIOS (54) | No (se muestra la instalada) | Sí |
+| Entrar a la BIOS / opciones avanzadas (90) | No: pulsa F2, Supr o F8 al encender | Sí |
+| Clave de producto en la BIOS (56) | No (se muestra la instalada) | Sí |
 | Inicio rápido (23) | No existe | Sí |
 | Historial USB (48) | Sin fechas, solo los dispositivos | Con fechas |
-| Reparar la Tienda (76) | No aplica (no hay Tienda) | Sí |
-| Quitar dispositivos fantasma (79) | Solo los muestra en el Administrador de dispositivos | Lo mismo (quitar necesita Windows 10 2004+) |
-| Desinstalar con winget (29), reinstalar programas al migrar (81) | Usa el desinstalador del programa / la lista en texto | Igual |
-| Reconstruir el arranque con BitLocker activo (75) | Suspende BitLocker a mano antes | Sí |
+| Reparar la Tienda (78) | No aplica (no hay Tienda) | Sí |
+| Quitar dispositivos fantasma (81) | Solo los muestra en el Administrador de dispositivos | Lo mismo (quitar necesita Windows 10 2004+) |
+| Desinstalar con winget (29), reinstalar programas al migrar (83) | Usa el desinstalador del programa / la lista en texto | Igual |
+| Reconstruir el arranque con BitLocker activo (77) | Suspende BitLocker a mano antes | Sí |
 | Privacidad (19) | Solo telemetría y teclado (no hay anuncios, Bing, Copilot ni widgets) | Telemetría, anuncios y teclado |
 | Ficha técnica (50) | Sin salud ni desgaste de discos | Completa |
-| Estudio de suspensión (74) | No | Solo 8.1, en equipos con espera moderna |
+| Estudio de suspensión (76) | No | Solo 8.1, en equipos con espera moderna |
 
 > **Windows 7 y 8 ya no reciben parches de seguridad.** El informe lo marca como problema crítico y recomienda pasar a Windows 11 si el equipo es compatible.
 
@@ -252,7 +256,7 @@ Una vez por semana borra temporales y hace un análisis rápido de virus, sin ce
 
 - **"Windows protegió su PC":** pulsa **Más información** → **Ejecutar de todas formas**.
 - **La ventana se cierra al abrir:** pulsaste "No" al pedir permisos. Ábrelo de nuevo y pulsa **Sí**.
-- **Una tarea dice "aviso":** suele ser normal (un archivo en uso). El detalle está en el log (opción **85**).
+- **Una tarea dice "aviso":** suele ser normal (un archivo en uso). El detalle está en el log (opción **87**).
 - **No hay internet después de la opción 65:** reinicia el equipo.
 - **La RAM se vuelve a llenar:** es normal, Windows la usa como caché. Si el equipo va lento, el informe dirá si falta RAM.
 

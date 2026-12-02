@@ -6,6 +6,8 @@
 - **Cambio que rompe compatibilidad:** si usabas --opcion N en scripts o tareas programadas, revisa los numeros con la tabla de MANUAL.md.
 - Menu: linea de ayuda para quien no sabe por donde empezar ("escribe 1").
 - Encabezado del menu rediseÃ±ado como recuadro. Se quito el nombre del autor de la parte superior y del titulo de la ventana.
+- Nueva opcion 51: salud del disco (SMART), con desgaste, errores y temperatura de cada disco.
+- Nueva opcion 52: temperaturas de procesador, grafica y discos, cuando el equipo las informa a Windows.
 - Manual, README y mensajes del programa actualizados a la nueva numeracion.
 ## 1.4.0
 
