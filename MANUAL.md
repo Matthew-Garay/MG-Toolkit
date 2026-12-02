@@ -1,6 +1,6 @@
 # Manual de MG Toolkit
 
-**Herramientas de Limpieza y Optimización de Windows** · v1.3 · Creado por **Matthew Garay**
+**Herramientas de Limpieza y Optimización de Windows** · v1.4.0 · Creado por **Matthew Garay**
 
 Funciona en **Windows 7, 8, 8.1, 10 y 11**.
 
@@ -255,3 +255,42 @@ Una vez por semana borra temporales y hace un análisis rápido de virus, sin ce
 - **Una tarea dice "aviso":** suele ser normal (un archivo en uso). El detalle está en el log (opción **40**).
 - **No hay internet después de la opción 28:** reinicia el equipo.
 - **La RAM se vuelve a llenar:** es normal, Windows la usa como caché. Si el equipo va lento, el informe dirá si falta RAM.
+
+## 9. Interfaz gráfica y línea de comandos (nuevo en v1.4)
+
+### Interfaz gráfica
+
+Abre el programa con `"MG Toolkit.bat" --gui`. La ventana tiene:
+
+| Zona | Qué hace |
+|---|---|
+| Lista izquierda | Secciones del menú. "Todas las opciones" muestra el conjunto completo. |
+| Buscador | Filtra por texto del nombre de la opción o por su número. |
+| Tabla | Número, descripción y sección de cada opción. Doble clic ejecuta la opción. |
+| Ejecutar opción | Abre la herramienta en su propia ventana de consola. Las preguntas se responden ahí. |
+| Ejecutar en simulación | Igual que la anterior, pero sin hacer cambios (equivale a `--dry-run`). |
+| Ver manual / Abrir informes | Abren `MANUAL.md` y la carpeta `MG Toolkit - Informes` del Escritorio. |
+
+La interfaz no duplica la lógica: cada botón lanza la misma opción que el menú de consola.
+
+### Ejecutar una sola opción
+
+Para ejecutar una opción concreta sin pasar por el menú:
+
+```bat
+"MG Toolkit.bat" --opcion 16
+"MG Toolkit.bat" --opcion 4 --dry-run
+```
+
+El programa ejecuta esa opción, espera a que pulses ENTER y se cierra. Con `--dry-run` no cambia nada. Los números válidos son los de la tabla del menú (1 a 90, sin el 0).
+
+### Resumen de argumentos
+
+| Argumento | Efecto |
+|---|---|
+| (ninguno) | Menú de consola. |
+| `--gui` | Interfaz gráfica. |
+| `--opcion N` | Ejecuta la opción N y sale. |
+| `--dry-run` | Modo simulación: muestra lo que haría, sin cambiar nada. |
+| `--mantenimiento` | Mantenimiento semanal sin menú (lo usa la tarea programada). |
+| `--continuar-100` | Reanuda "Dejar al 100%" después de un reinicio. |
