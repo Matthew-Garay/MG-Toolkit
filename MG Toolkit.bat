@@ -1,6 +1,6 @@
 <# : NO BORRAR ESTA LINEA - parte batch que lanza el programa en PowerShell
 @echo off
-title MG Toolkit - Herramientas de Limpieza y Optimizacion de Windows - por Matthew Garay
+title MG Toolkit - Herramientas de Limpieza y Optimizacion de Windows
 net session >nul 2>&1
 if %errorlevel% neq 0 (
     echo Solicitando permisos de administrador...
@@ -33,7 +33,7 @@ $ProgressPreference    = 'SilentlyContinue'
 $global:AppName   = 'MG Toolkit - Herramientas de Limpieza y Optimizacion de Windows'
 $global:AppAuthor = 'Matthew Garay'
 $global:AppVer    = '1.4.0'
-try { $Host.UI.RawUI.WindowTitle = $global:AppName + ' v' + $global:AppVer + ' - por ' + $global:AppAuthor } catch {}
+try { $Host.UI.RawUI.WindowTitle = $global:AppName + ' v' + $global:AppVer } catch {}
 
 # ---------- Verificacion de privilegios de administrador ----------
 $principal = New-Object Security.Principal.WindowsPrincipal([Security.Principal.WindowsIdentity]::GetCurrent())
@@ -5243,11 +5243,20 @@ function Show-Header {
     Clear-Host
     $ram = Get-RamStatus
     $c = New-Object PSObject -Property @{ Free = (Get-FreeBytes) }
-    Write-Host '  ==================================================================' -NoNewline -ForegroundColor Cyan
-    Write-Host '  Matthew Garay' -ForegroundColor White
-    Write-Host '        MG Toolkit  -  Herramientas de Limpieza y Optimizacion de Windows' -ForegroundColor Cyan
-    Write-Host ('                       v' + $global:AppVer + '   |   Creado por Matthew Garay') -ForegroundColor DarkCyan
-    Write-Host '  ==================================================================' -ForegroundColor Cyan
+    $anchoCaja = 64
+    $tituloCaja = 'MG TOOLKIT'
+    $versionCaja = 'v' + $global:AppVer
+    $subCaja = 'Herramientas de limpieza y optimizacion de Windows'
+    $espacioCaja = $anchoCaja - 2 - $tituloCaja.Length - $versionCaja.Length
+    Write-Host ''
+    Write-Host ('   +' + ('-' * $anchoCaja) + '+') -ForegroundColor DarkCyan
+    Write-Host '   |' -NoNewline -ForegroundColor DarkCyan
+    Write-Host (' ' + $tituloCaja + (' ' * $espacioCaja) + $versionCaja + ' ') -NoNewline -ForegroundColor White
+    Write-Host '|' -ForegroundColor DarkCyan
+    Write-Host '   |' -NoNewline -ForegroundColor DarkCyan
+    Write-Host (' ' + $subCaja.PadRight($anchoCaja - 1)) -NoNewline -ForegroundColor Cyan
+    Write-Host '|' -ForegroundColor DarkCyan
+    Write-Host ('   +' + ('-' * $anchoCaja) + '+') -ForegroundColor DarkCyan
     Write-Host ('   Equipo: ' + $env:COMPUTERNAME + '   |   RAM libre: ' + $ram.Libre + ' de ' + $ram.Total + ' GB   |   Libre en ' + $env:SystemDrive + ' ' + (Format-Size $c.Free)) -ForegroundColor Gray
     if ($global:DryRun) { Write-Host '   MODO SIMULACION ACTIVADO: solo muestra lo que haria, no cambia nada ' -ForegroundColor Black -BackgroundColor Yellow }
     if (Get-SafeBootState) { Write-Host '   ATENCION: el equipo arranca siempre en MODO SEGURO. Para volver a normal: opcion 52 y luego 3 ' -ForegroundColor Black -BackgroundColor Yellow }
