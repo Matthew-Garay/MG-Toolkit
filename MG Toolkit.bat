@@ -24,13 +24,15 @@ exit /b
 #   Uso:  "MG Toolkit.bat"                    (normal, con menu)
 #         "MG Toolkit.bat" --dry-run          (simulacion: no cambia nada)
 #         "MG Toolkit.bat" --mantenimiento    (lo usa la tarea semanal, sin menu)
+#         "MG Toolkit.bat" --gui              (interfaz grafica)
+#         "MG Toolkit.bat" --opcion 16        (ejecuta una opcion y sale; combinable con --dry-run)
 # =====================================================================
 
 $ErrorActionPreference = 'Continue'
 $ProgressPreference    = 'SilentlyContinue'
 $global:AppName   = 'MG Toolkit - Herramientas de Limpieza y Optimizacion de Windows'
 $global:AppAuthor = 'Matthew Garay'
-$global:AppVer    = '1.3'
+$global:AppVer    = '1.4.0'
 try { $Host.UI.RawUI.WindowTitle = $global:AppName + ' v' + $global:AppVer + ' - por ' + $global:AppAuthor } catch {}
 
 # ---------- Verificacion de privilegios de administrador ----------
@@ -136,6 +138,9 @@ $global:Errors   = 0
 $global:Warnings = 0
 $global:Maint    = ($env:OPT_ARGS -match '--mantenimiento')
 $global:Fix100Resume = ($env:OPT_ARGS -match '--continuar-100')
+$global:GuiMode     = ($env:OPT_ARGS -match '--gui|--captura-gui')
+$global:OpcionUnica = $null
+if ($env:OPT_ARGS -match '--opcion\s+(\d+)') { $global:OpcionUnica = $Matches[1] }
 if ($global:Maint) { $global:LogDir = Join-Path $env:ProgramData 'MGToolkit\Logs' }
 else { $global:LogDir = Join-Path ([Environment]::GetFolderPath('Desktop')) 'MG Toolkit - Informes' }
 if (-not (Test-Path -LiteralPath $global:LogDir)) { New-Item -ItemType Directory -Path $global:LogDir -Force | Out-Null }
@@ -7500,20 +7505,251 @@ function Open-Manual {
 }
 
 # =====================================================================
-#   MENU PRINCIPAL
+#   INTERFAZ GRAFICA (opcion --gui)
+#   Usa la misma lista de opciones que el menu de consola. Cada opcion
+#   se ejecuta en su propia ventana de consola con --opcion N, asi que
+#   la logica de cada herramienta no se duplica.
 # =====================================================================
-try { $global:Before = Get-Snapshot } catch {}
-
-# Despues de un reinicio de "Dejar al 100%": seguir solo antes de mostrar el menu
-if ($global:Fix100Resume) {
-    try { Invoke-Task 'Dejar al 100%' { Invoke-FixTo100 -Resume } }
-    catch { Write-Host ('   Error al continuar: ' + $_.Exception.Message) -ForegroundColor Red; Write-Log ('[ERROR] Continuar al 100: ' + $_.Exception.Message); Wait-Enter }
+function Get-OpcionesGui {
+    $lista = New-Object System.Collections.ArrayList
+    foreach ($sec in (Get-MenuSecciones)) {
+        $nombre = ''
+        foreach ($el in $sec) {
+            if ($el.K -eq 'H') { $nombre = $el.T }
+            elseif ($el.K -eq 'I' -and $el.N -ne '0') {
+                [void]$lista.Add([pscustomobject]@{ Seccion = $nombre; N = [int]$el.N; T = $el.T })
+            }
+        }
+    }
+    return $lista.ToArray()
 }
 
-while ($true) {
-    $global:GoMain = $false
-    Reset-Cancel
-    Show-Header
+function Start-OpcionGui {
+    param([int]$N, [bool]$Simular = $false)
+    $argumentos = '--opcion ' + $N
+    if ($Simular) { $argumentos = '--dry-run ' + $argumentos }
+    Start-Process -FilePath 'cmd.exe' -ArgumentList ('/c ""' + $env:OPT_SELF + '" ' + $argumentos + '"')
+}
+
+function New-BotonGui {
+    param([string]$Texto, [int]$W, [bool]$Primario = $false)
+    $b = New-Object System.Windows.Forms.Button
+    $b.Text = $Texto
+    $b.Size = New-Object System.Drawing.Size($W, 34)
+    $b.FlatStyle = 'Flat'
+    $b.Font = New-Object System.Drawing.Font('Segoe UI', 9.5)
+    $b.Cursor = [System.Windows.Forms.Cursors]::Hand
+    $b.FlatAppearance.BorderSize = 1
+    $b.Margin = New-Object System.Windows.Forms.Padding(0, 0, 10, 0)
+    if ($Primario) {
+        $b.BackColor = $script:GuiCol.Acento
+        $b.ForeColor = [System.Drawing.Color]::White
+        $b.FlatAppearance.BorderColor = $script:GuiCol.Acento
+    }
+    else {
+        $b.BackColor = $script:GuiCol.Blanco
+        $b.ForeColor = $script:GuiCol.Texto
+        $b.FlatAppearance.BorderColor = $script:GuiCol.Borde
+    }
+    return $b
+}
+
+function Update-ListaGui {
+    $lv = $script:GuiLv
+    $q = $script:GuiBuscar.Text.Trim().ToLower()
+    $lv.BeginUpdate()
+    $lv.Items.Clear()
+    $n = 0
+    foreach ($o in $script:GuiOpciones) {
+        if ($script:GuiSecSel -and $script:GuiSecSel -ne 'Todas las opciones' -and $o.Seccion -ne $script:GuiSecSel) { continue }
+        if ($q -and -not ($o.T.ToLower().Contains($q) -or ([string]$o.N) -eq $q)) { continue }
+        $it = New-Object System.Windows.Forms.ListViewItem([string]$o.N)
+        [void]$it.SubItems.Add($o.T)
+        [void]$it.SubItems.Add($o.Seccion)
+        $it.Tag = $o.N
+        [void]$lv.Items.Add($it)
+        $n++
+    }
+    $lv.EndUpdate()
+    $script:GuiContador.Text = ('{0} opcion(es)' -f $n)
+}
+
+function Invoke-SeleccionGui {
+    param([bool]$Simular = $false)
+    $sel = $script:GuiLv.SelectedItems
+    if ($sel.Count -eq 0) {
+        [void][System.Windows.Forms.MessageBox]::Show('Selecciona una opcion de la lista.', 'MG Toolkit')
+        return
+    }
+    Start-OpcionGui -N ([int]$sel[0].Tag) -Simular $Simular
+}
+
+function Show-GuiMenu {
+    Add-Type -AssemblyName System.Windows.Forms
+    Add-Type -AssemblyName System.Drawing
+    [System.Windows.Forms.Application]::EnableVisualStyles()
+
+    $script:GuiCol = @{
+        Fondo = [System.Drawing.Color]::FromArgb(243, 243, 243)
+        Blanco = [System.Drawing.Color]::White
+        Texto = [System.Drawing.Color]::FromArgb(32, 32, 32)
+        Secund = [System.Drawing.Color]::FromArgb(96, 96, 96)
+        Borde = [System.Drawing.Color]::FromArgb(214, 214, 214)
+        Acento = [System.Drawing.Color]::FromArgb(0, 103, 192)
+    }
+    $script:GuiOpciones = @(Get-OpcionesGui)
+    $secciones = @($script:GuiOpciones | ForEach-Object { $_.Seccion } | Select-Object -Unique)
+    $script:GuiSecSel = ''
+
+    $form = New-Object System.Windows.Forms.Form
+    $form.Text = ('MG Toolkit v{0}' -f $global:AppVer)
+    $form.Size = New-Object System.Drawing.Size(1040, 700)
+    $form.MinimumSize = New-Object System.Drawing.Size(900, 560)
+    $form.StartPosition = 'CenterScreen'
+    $form.BackColor = $script:GuiCol.Fondo
+    $form.Font = New-Object System.Drawing.Font('Segoe UI', 9.5)
+
+    # Encabezado
+    $encab = New-Object System.Windows.Forms.Panel
+    $encab.Dock = 'Top'
+    $encab.Height = 62
+    $encab.BackColor = $script:GuiCol.Blanco
+    $lblTitulo = New-Object System.Windows.Forms.Label
+    $lblTitulo.Text = 'MG Toolkit'
+    $lblTitulo.Location = New-Object System.Drawing.Point(20, 8)
+    $lblTitulo.AutoSize = $true
+    $lblTitulo.Font = New-Object System.Drawing.Font('Segoe UI Semibold', 15)
+    $lblSub = New-Object System.Windows.Forms.Label
+    $lblSub.Text = 'Herramientas de limpieza, optimizacion y reparacion de Windows  -  por Matthew Garay'
+    $lblSub.Location = New-Object System.Drawing.Point(22, 40)
+    $lblSub.AutoSize = $true
+    $lblSub.ForeColor = $script:GuiCol.Secund
+    [void]$encab.Controls.Add($lblTitulo)
+    [void]$encab.Controls.Add($lblSub)
+
+    # Secciones (izquierda)
+    $izq = New-Object System.Windows.Forms.Panel
+    $izq.Dock = 'Left'
+    $izq.Width = 230
+    $izq.BackColor = $script:GuiCol.Blanco
+    $lbSec = New-Object System.Windows.Forms.ListBox
+    $lbSec.Dock = 'Fill'
+    $lbSec.BorderStyle = 'None'
+    $lbSec.Font = New-Object System.Drawing.Font('Segoe UI', 10)
+    [void]$lbSec.Items.Add('Todas las opciones')
+    foreach ($s in $secciones) { [void]$lbSec.Items.Add($s) }
+    $lbSec.SelectedIndex = 0
+    $script:GuiLbSec = $lbSec
+    [void]$izq.Controls.Add($lbSec)
+
+    # Lista de opciones (centro)
+    $contenido = New-Object System.Windows.Forms.Panel
+    $contenido.Dock = 'Fill'
+    $contenido.BackColor = $script:GuiCol.Fondo
+    $contenido.Padding = New-Object System.Windows.Forms.Padding(16, 10, 16, 10)
+
+    $lv = New-Object System.Windows.Forms.ListView
+    $lv.Dock = 'Fill'
+    $lv.View = 'Details'
+    $lv.FullRowSelect = $true
+    $lv.MultiSelect = $false
+    $lv.HideSelection = $false
+    $lv.BorderStyle = 'FixedSingle'
+    $lv.BackColor = $script:GuiCol.Blanco
+    $lv.Font = New-Object System.Drawing.Font('Segoe UI', 10)
+    [void]$lv.Columns.Add('No.', 60)
+    [void]$lv.Columns.Add('Opcion', 430)
+    [void]$lv.Columns.Add('Seccion', 250)
+    $script:GuiLv = $lv
+
+    $barra = New-Object System.Windows.Forms.Panel
+    $barra.Dock = 'Top'
+    $barra.Height = 40
+    $barra.BackColor = $script:GuiCol.Fondo
+    $lblBuscar = New-Object System.Windows.Forms.Label
+    $lblBuscar.Text = 'Buscar:'
+    $lblBuscar.Location = New-Object System.Drawing.Point(0, 11)
+    $lblBuscar.AutoSize = $true
+    $buscar = New-Object System.Windows.Forms.TextBox
+    $buscar.Location = New-Object System.Drawing.Point(60, 8)
+    $buscar.Size = New-Object System.Drawing.Size(320, 26)
+    $buscar.Font = New-Object System.Drawing.Font('Segoe UI', 10)
+    $script:GuiBuscar = $buscar
+    $contador = New-Object System.Windows.Forms.Label
+    $contador.Location = New-Object System.Drawing.Point(400, 11)
+    $contador.AutoSize = $true
+    $contador.ForeColor = $script:GuiCol.Secund
+    $script:GuiContador = $contador
+    [void]$barra.Controls.Add($lblBuscar)
+    [void]$barra.Controls.Add($buscar)
+    [void]$barra.Controls.Add($contador)
+
+    [void]$contenido.Controls.Add($lv)
+    [void]$contenido.Controls.Add($barra)
+
+    # Botones (pie)
+    $pie = New-Object System.Windows.Forms.Panel
+    $pie.Dock = 'Bottom'
+    $pie.Height = 62
+    $pie.BackColor = $script:GuiCol.Blanco
+    $botones = New-Object System.Windows.Forms.FlowLayoutPanel
+    $botones.Dock = 'Fill'
+    $botones.Padding = New-Object System.Windows.Forms.Padding(16, 14, 0, 0)
+    $botones.BackColor = $script:GuiCol.Blanco
+
+    $bEjecutar = New-BotonGui -Texto 'Ejecutar opcion' -W 170 -Primario $true
+    $bEjecutar.Add_Click({ Invoke-SeleccionGui -Simular $false })
+    $bSim = New-BotonGui -Texto 'Ejecutar en simulacion' -W 200
+    $bSim.Add_Click({ Invoke-SeleccionGui -Simular $true })
+    $bManual = New-BotonGui -Texto 'Ver manual' -W 130
+    $bManual.Add_Click({ Open-Manual })
+    $bInformes = New-BotonGui -Texto 'Abrir informes' -W 150
+    $bInformes.Add_Click({
+        $carpeta = Join-Path ([Environment]::GetFolderPath('Desktop')) 'MG Toolkit - Informes'
+        if (Test-Path -LiteralPath $carpeta) { Start-Process explorer.exe $carpeta }
+        else { [void][System.Windows.Forms.MessageBox]::Show('Todavia no hay informes. Se crean al ejecutar una opcion de diagnostico.', 'MG Toolkit') }
+    })
+    $bCerrar = New-BotonGui -Texto 'Cerrar' -W 110
+    $bCerrar.Add_Click({ $form.Close() })
+    foreach ($x in @($bEjecutar, $bSim, $bManual, $bInformes, $bCerrar)) { [void]$botones.Controls.Add($x) }
+    [void]$pie.Controls.Add($botones)
+
+    [void]$form.Controls.Add($contenido)
+    [void]$form.Controls.Add($izq)
+    [void]$form.Controls.Add($pie)
+    [void]$form.Controls.Add($encab)
+
+    # Eventos
+    $lbSec.Add_SelectedIndexChanged({
+        $script:GuiSecSel = [string]$script:GuiLbSec.SelectedItem
+        Update-ListaGui
+    })
+    $buscar.Add_TextChanged({ Update-ListaGui })
+    $lv.Add_DoubleClick({ Invoke-SeleccionGui -Simular $false })
+
+    Update-ListaGui
+
+    # Modo de prueba: guarda una captura de la ventana y sale (--captura-gui RUTA)
+    $captura = $null
+    if ($env:OPT_ARGS -match '--captura-gui\s+(\S+)') { $captura = $Matches[1].Trim('"') }
+    if ($captura) {
+        $form.Show()
+        for ($i = 0; $i -lt 4; $i++) { [System.Windows.Forms.Application]::DoEvents(); Start-Sleep -Milliseconds 150 }
+        $bmp = New-Object System.Drawing.Bitmap($form.Width, $form.Height)
+        $form.DrawToBitmap($bmp, (New-Object System.Drawing.Rectangle(0, 0, $form.Width, $form.Height)))
+        $bmp.Save($captura, [System.Drawing.Imaging.ImageFormat]::Png)
+        $bmp.Dispose()
+        $form.Close()
+        return
+    }
+
+    [void]$form.ShowDialog()
+}
+
+# =====================================================================
+#   LISTA DE OPCIONES (la usan la consola y la interfaz grafica)
+# =====================================================================
+function Get-MenuSecciones {
     $sim = 'APAGADO'; if ($global:DryRun) { $sim = 'ENCENDIDO' }
     $S = New-Object System.Collections.ArrayList
     [void]$S.Add(@((New-MH 'HACER TODO (con informe al final)'),
@@ -7616,6 +7852,26 @@ while ($true) {
         (New-MI '52' 'Reiniciar en modo seguro / BIOS'),
         (New-MI '53' 'Herramientas de Windows (atajos)'),
         (New-MI '0' 'Salir')))
+    return ,$S
+}
+
+# =====================================================================
+#   MENU PRINCIPAL
+# =====================================================================
+if ($global:GuiMode) { Show-GuiMenu; exit 0 }
+try { $global:Before = Get-Snapshot } catch {}
+
+# Despues de un reinicio de "Dejar al 100%": seguir solo antes de mostrar el menu
+if ($global:Fix100Resume) {
+    try { Invoke-Task 'Dejar al 100%' { Invoke-FixTo100 -Resume } }
+    catch { Write-Host ('   Error al continuar: ' + $_.Exception.Message) -ForegroundColor Red; Write-Log ('[ERROR] Continuar al 100: ' + $_.Exception.Message); Wait-Enter }
+}
+
+while ($true) {
+    $global:GoMain = $false
+    Reset-Cancel
+    Show-Header
+    $S = Get-MenuSecciones
     Write-Host ''
     $mWidth = 100
     try { $mWidth = $Host.UI.RawUI.WindowSize.Width } catch {}
@@ -7633,7 +7889,7 @@ while ($true) {
     }
     Write-Host ''
     if ($global:CtrlCOk) { Write-Host '   Ctrl+C durante una tarea la cancela y vuelve aqui (no cierra el programa).' -ForegroundColor DarkGray }
-    $op = (Read-Host '   Escribe el numero y presiona ENTER').Trim()
+    if ($global:OpcionUnica) { $op = [string]$global:OpcionUnica } else { $op = (Read-Host '   Escribe el numero y presiona ENTER').Trim() }
     if (Test-Cancel) { continue }
     try {
         switch ($op) {
@@ -7739,4 +7995,5 @@ while ($true) {
         Write-Log ('[ERROR INESPERADO] opcion ' + $op + ': ' + $_.Exception.Message + ' ' + $_.InvocationInfo.PositionMessage)
         Wait-Enter
     }
+    if ($global:OpcionUnica) { Wait-Enter; exit 0 }
 }

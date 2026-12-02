@@ -1,0 +1,13 @@
+# Changelog
+
+## 1.4.0
+
+- Nueva interfaz gráfica ("MG Toolkit.bat" --gui): secciones, buscador, tabla de opciones y botones para ejecutar, simular, ver el manual y abrir los informes.
+- Nuevo argumento --opcion N: ejecuta una sola opción y sale al terminar. Se combina con --dry-run.
+- La lista de opciones se movió a Get-MenuSecciones, única fuente para el menú de consola y la interfaz gráfica.
+- Corrección: la lista de opciones de la interfaz se mostraba como una sola fila combinada.
+- Verificación automática en GitHub (sintaxis PowerShell y cobertura del manual).
+
+## 1.3
+
+- Versión anterior. Sin etiqueta de release.
