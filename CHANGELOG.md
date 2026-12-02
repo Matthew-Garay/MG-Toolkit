@@ -1,5 +1,12 @@
 # Changelog
 
+## 2.0.0
+
+- **Numeracion nueva y ordenada:** las opciones van del 1 al 89 en el orden del menu. Antes tenian numeros sueltos (100, 57, 80...).
+- **Cambio que rompe compatibilidad:** si usabas --opcion N en scripts o tareas programadas, revisa los numeros con la tabla de MANUAL.md.
+- Menu: linea de ayuda para quien no sabe por donde empezar ("escribe 1").
+- Encabezado del menu rediseÃ±ado como recuadro. Se quito el nombre del autor de la parte superior y del titulo de la ventana.
+- Manual, README y mensajes del programa actualizados a la nueva numeracion.
 ## 1.4.0
 
 - Nueva interfaz gráfica ("MG Toolkit.bat" --gui): secciones, buscador, tabla de opciones y botones para ejecutar, simular, ver el manual y abrir los informes.
