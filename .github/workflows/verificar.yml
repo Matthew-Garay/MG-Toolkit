@@ -1,0 +1,41 @@
+name: verificar
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  verificar:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Sintaxis PowerShell del bloque embebido
+        shell: pwsh
+        run: |
+          $lineas = Get-Content 'MG Toolkit.bat'
+          $inicio = ($lineas | Select-String -SimpleMatch '#>' | Select-Object -First 1).LineNumber
+          if (-not $inicio) { throw 'No se encontro la linea #> de inicio del bloque PowerShell.' }
+          $codigo = ($lineas | Select-Object -Skip $inicio) -join "`n"
+          $errores = $null
+          [void][System.Management.Automation.Language.Parser]::ParseInput($codigo, [ref]$null, [ref]$errores)
+          if ($errores.Count -gt 0) {
+            $errores | ForEach-Object { Write-Host $_.Message }
+            throw 'Errores de sintaxis en el bloque PowerShell.'
+          }
+          Write-Host 'Sintaxis correcta.'
+
+      - name: Cada opcion del menu aparece en el manual
+        shell: pwsh
+        run: |
+          $bat = Get-Content 'MG Toolkit.bat' -Raw
+          $manual = Get-Content 'MANUAL.md' -Raw
+          $ids = [regex]::Matches($bat, "New-MI '(\d+)'") | ForEach-Object { $_.Groups[1].Value } | Sort-Object -Unique
+          $faltan = @()
+          foreach ($id in $ids) {
+            if ($manual -notmatch ("(?m)(^|[^0-9])" + $id + "([^0-9]|$)")) { $faltan += $id }
+          }
+          if ($faltan.Count -gt 0) {
+            throw ('Opciones sin mencion en MANUAL.md: ' + ($faltan -join ', '))
+          }
+          Write-Host ('Opciones revisadas: ' + $ids.Count)
