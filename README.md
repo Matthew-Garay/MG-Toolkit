@@ -9,7 +9,7 @@ Usa solo herramientas que ya trae Windows (DISM, SFC, CHKDSK, Microsoft Defender
 ```
   ==================================================================  Matthew Garay
         MG Toolkit  -  Herramientas de Limpieza y Optimizacion de Windows
-                       v1.3   |   Creado por Matthew Garay
+                       v1.4.0   |   Creado por Matthew Garay
   ==================================================================
    HACER TODO (con informe al final)        RED E INTERNET                            REPARACION
   100  DEJAR AL 100% (arregla, reinicia...)  43  Probar internet (velocidad y fallas)  25  Reparar archivos de Windows
@@ -23,13 +23,19 @@ Usa solo herramientas que ya trae Windows (DISM, SFC, CHKDSK, Microsoft Defender
 
 Desde la v1.1 el menú se muestra en **3 columnas** (en ventanas angostas pasa a 2 o 1), **todo vuelve al menú principal** al terminar, **Ctrl+C cancela solo la tarea** en curso y un error inesperado **ya no cierra el programa**.
 
-## Novedades de la v1.4
+## Novedades de la v1.5
 
 - **Acelerar inteligente (opción 89):** detecta qué frena al equipo (disco mecánico, RAM lenta o en un solo canal, disco lleno, procesador frenado por temperatura, disco al 100 %, antivirus duplicados, telemetría del fabricante), aplica solo lo útil según el hardware (PC vieja, laptop o moderna) y mide el antes y el después, incluido el tiempo de encendido tras reiniciar.
 - **Ventana de progreso** en las opciones 100, 2 y 89: muestra el paso actual, la barra y cada acción en vivo, con un botón para cancelar. Al terminar queda abierta con el resultado.
 - **Dejar al 100% hace todo el mantenimiento:** además de reparar, limpia navegadores y papelera, cierra procesos innecesarios, aplica los ajustes de velocidad según el hardware y reinicia servicios trabados.
 - Los modos automáticos ya no aplican ajustes que no aceleran o perjudican (vaciar la RAM de los programas, apagar apps en segundo plano, CPU al 100 % fijo en laptops).
 - Nunca se desactivan los actualizadores de navegadores, Adobe, Java o Zoom: traen parches de seguridad.
+
+## Novedades de la v1.4
+
+- **Interfaz gráfica (`--gui`):** ventana con todas las opciones agrupadas por sección, buscador y botones para ejecutar, simular, ver el manual y abrir los informes.
+- **Una opción desde la línea de comandos (`--opcion N`):** ejecuta solo esa herramienta y se detiene al terminar. Se combina con `--dry-run`.
+- **Verificación automática:** cada cambio se revisa en GitHub: que el código compile y que todas las opciones estén en el manual.
 
 ## Novedades de la v1.3
 
@@ -41,6 +47,24 @@ Desde la v1.1 el menú se muestra en **3 columnas** (en ventanas angostas pasa a
 - **Informes de energía (88):** batería, consumo y estudio de suspensión de Windows.
 - **Informe nuevo:** navegación lateral, medidor por área, gráfica del índice de confiabilidad de 30 días, gráfica de la puntuación, filtros y buscador, modo oscuro y botón para PDF.
 - La consulta de la licencia de Windows pasó de unos 50 segundos a 2, lo que acelera las opciones 3 y 100.
+
+## Interfaz gráfica
+
+Para usarla, ejecuta el programa con `--gui`, o haz doble clic en `MG Toolkit.bat` y elige la interfaz al abrirlo:
+
+```bat
+"MG Toolkit.bat" --gui
+```
+
+- **Secciones a la izquierda:** filtra por categoría, o ve todas las opciones juntas.
+- **Buscador:** escribe una palabra del nombre de la opción o su número.
+- **Ejecutar opción:** abre la herramienta en su propia ventana de consola. Doble clic en una fila hace lo mismo.
+- **Ejecutar en simulación:** muestra lo que haría la herramienta sin cambiar nada.
+- **Ver manual** y **Abrir informes:** atajos a la documentación y a la carpeta de informes.
+
+![Interfaz gráfica de MG Toolkit](docs/captura-gui.png)
+
+La interfaz usa la misma lista de opciones que el menú de consola, así que siempre están sincronizadas.
 
 ## Inicio rápido
 
