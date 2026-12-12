@@ -30,7 +30,7 @@ $ErrorActionPreference = 'Continue'
 $ProgressPreference    = 'SilentlyContinue'
 $global:AppName   = 'MG Toolkit - Herramientas de Limpieza y Optimizacion de Windows'
 $global:AppAuthor = 'Matthew Garay'
-$global:AppVer    = '1.3'
+$global:AppVer    = '1.4'
 try { $Host.UI.RawUI.WindowTitle = $global:AppName + ' v' + $global:AppVer + ' - por ' + $global:AppAuthor } catch {}
 
 # ---------- Verificacion de privilegios de administrador ----------
@@ -136,6 +136,7 @@ $global:Errors   = 0
 $global:Warnings = 0
 $global:Maint    = ($env:OPT_ARGS -match '--mantenimiento')
 $global:Fix100Resume = ($env:OPT_ARGS -match '--continuar-100')
+$global:SpeedResume  = ($env:OPT_ARGS -match '--continuar-acelerar')
 if ($global:Maint) { $global:LogDir = Join-Path $env:ProgramData 'MGToolkit\Logs' }
 else { $global:LogDir = Join-Path ([Environment]::GetFolderPath('Desktop')) 'MG Toolkit - Informes' }
 if (-not (Test-Path -LiteralPath $global:LogDir)) { New-Item -ItemType Directory -Path $global:LogDir -Force | Out-Null }
@@ -866,17 +867,17 @@ function M4-Power {
         if ($guid) { powercfg -setactive $guid; Write-Host '     Plan "Maximo rendimiento" activado' -ForegroundColor Green }
         else { powercfg -setactive 8c5e7fd1-ce92-466d-be6a-fc4b47ae8f80; Write-Host '     Plan "Alto rendimiento" activado (este equipo no admite Maximo)' -ForegroundColor Green }
     }
-    Step 'Procesador al 100% (enchufado)' {
+    # En laptops la CPU fija al 100% solo calienta y termina frenandose: se deja que Windows la regule
+    if (-not (Get-CimInstance Win32_Battery -ErrorAction SilentlyContinue)) { Step 'Procesador al 100% (enchufado)' {
         powercfg -setacvalueindex scheme_current sub_processor PROCTHROTTLEMIN 100
         powercfg -setacvalueindex scheme_current sub_processor PROCTHROTTLEMAX 100
-    }
+    } }
     Step 'No apagar discos, USB ni PCIe por ahorro' {
         powercfg -change -disk-timeout-ac 0
         powercfg -setacvalueindex scheme_current 2a737441-1930-4402-8d77-b2bebba308a3 48e6b7a6-50f5-4782-a5d4-53bb8f07e226 0
         powercfg -setacvalueindex scheme_current 501a4d13-42af-4429-9fd1-a8218c268e20 ee12f906-d277-404b-b6da-e5fa1a576df5 0
         powercfg -setactive scheme_current
     }
-    Step 'Quitar apps en segundo plano' { Set-Reg 'HKCU:\Software\Microsoft\Windows\CurrentVersion\BackgroundAccessApplications' 'GlobalUserDisabled' 1 }
     $bcd = bcdedit /enum '{current}' | Out-String
     if ($bcd -match 'numproc') { Step 'Usar todos los nucleos al arrancar' { bcdedit /deletevalue numproc } }
     M2-ForegroundBoost
@@ -1133,6 +1134,293 @@ function Get-SpeedProfile([hashtable]$facts) {
     if ($facts.HasBattery) { return @{ Perfil = 'Laptop'; Motivo = 'Tiene bateria: es una laptop' } }
     return @{ Perfil = 'Moderno'; Motivo = 'Disco SSD, RAM y procesador suficientes' }
 }
+# Que frena al equipo. Tipo: Arreglable (MG Toolkit lo corrige) o Nota (hardware o decision del tecnico)
+function Get-Bottlenecks([hashtable]$facts) {
+    $f = $facts; $out = @()
+    $mk = { param($id, $tipo, $grav, $elem, $txt, $sol) New-Object PSObject -Property @{ Id = $id; Tipo = $tipo; Gravedad = $grav; Elemento = $elem; Texto = $txt; Solucion = $sol } }
+    if ($f.SystemDiskType -eq 'HDD') { $out += & $mk 'hdd' 'Nota' 'CRITICO' 'Disco de Windows' 'Windows esta en un disco mecanico (HDD)' 'Cambiar a un SSD: es la mejora mas grande que puede tener este equipo' }
+    $ram = [double]$f.RamGB
+    if ($ram -gt 0 -and $ram -le 4) { $out += & $mk 'ramlow' 'Nota' 'CRITICO' 'Memoria RAM' ('Solo tiene ' + [math]::Round($ram) + ' GB de RAM') 'Ampliar a 8 GB como minimo' }
+    elseif ([int]$f.RamUsedPct -gt 85) { $out += & $mk 'ramlow' 'Nota' 'ATENCION' 'Memoria RAM' ('La RAM esta al ' + $f.RamUsedPct + '% sin abrir nada') 'Quitar programas de inicio o ampliar la RAM' }
+    $rated = [int]$f.RamRatedMHz; $conf = [int]$f.RamConfiguredMHz
+    if ($rated -gt 0 -and $conf -gt 0 -and $conf -lt $rated * 0.9) { $out += & $mk 'ramxmp' 'Nota' 'ATENCION' 'Velocidad de la RAM' ('La RAM trabaja a ' + $conf + ' MHz y soporta ' + $rated + ' MHz') 'Activar XMP/DOCP/EXPO en la BIOS, si el procesador admite esa velocidad' }
+    if ([int]$f.RamModules -eq 1 -and [int]$f.RamSlots -ge 2) { $out += & $mk 'ramch' 'Nota' 'ATENCION' 'Doble canal de RAM' 'Tiene un solo modulo de RAM y ranuras libres' 'Agregar un segundo modulo igual (doble canal): se nota mucho con graficos integrados' }
+    if ($null -ne $f.SystemFreePct -and [int]$f.SystemFreePct -ge 0 -and [int]$f.SystemFreePct -lt 10) { $out += & $mk 'ssdfull' 'Arreglable' 'CRITICO' 'Disco casi lleno' ('Solo queda ' + $f.SystemFreePct + '% libre en ' + $env:SystemDrive) 'Liberar espacio: papelera, cache de Windows Update y componentes viejos' }
+    if ($f.VbsRunning -and (Test-OldCpu $f.CpuName)) { $out += & $mk 'vbs' 'Arreglable' 'ATENCION' 'Integridad de memoria (VBS)' 'Esta activa en un procesador antiguo y le quita velocidad' 'Apagarla (pregunta antes; la opcion 17 la vuelve a activar)' }
+    if ($f.PowerSaver) { $out += & $mk 'power' 'Arreglable' 'ATENCION' 'Plan de energia' 'El plan de ahorro de energia limita el procesador' 'Cambiar a alto rendimiento' }
+    if ($null -ne $f.CpuPerfPct -and [int]$f.CpuPerfPct -ge 0 -and [int]$f.CpuPerfPct -lt 70 -and -not $f.PowerSaver) { $out += & $mk 'throttle' 'Nota' 'ATENCION' 'Procesador frenado' ('Con carga solo llega al ' + $f.CpuPerfPct + '% de su velocidad') 'Revisar ventiladores, polvo y pasta termica, y usar el cargador original' }
+    $t = @($f.UpdaterTasks | Where-Object { $_ }).Count
+    if ($t -gt 0) { $out += & $mk 'tasks' 'Arreglable' 'ATENCION' 'Tareas de fabricantes en segundo plano' ([string]$t + ' tarea(s) de telemetria o publicidad del fabricante') 'Desactivarlas (la opcion 17 las vuelve a activar)' }
+    if ([int]$f.StartupCount -gt 8) { $out += & $mk 'startup' 'Nota' 'ATENCION' 'Programas al inicio' ([string]$f.StartupCount + ' programas arrancan con Windows') 'Dejar solo los necesarios (opcion 12)' }
+    if ($f.GpuGeneric) { $out += & $mk 'gpu' 'Nota' 'ATENCION' 'Driver de video' 'La tarjeta de video usa el driver generico de Windows' 'Instalar el driver del fabricante (opcion 49 o su pagina)' }
+    if ($null -ne $f.DiskIdlePct -and [int]$f.DiskIdlePct -ge 0 -and [int]$f.DiskIdlePct -lt 10) {
+        $who = ''; if ($f.TopIoProcess) { $who = ' (sobre todo ' + $f.TopIoProcess + ')' }
+        $out += & $mk 'disk100' 'Nota' 'CRITICO' 'Disco al 100%' ('El disco esta ocupado casi todo el tiempo' + $who) 'Revisar ese programa; si es un HDD, cambiarlo por un SSD'
+    }
+    if ([int]$f.AvCount -gt 1) { $out += & $mk 'av2' 'Nota' 'ATENCION' 'Antivirus duplicados' ('Hay ' + $f.AvCount + ' antivirus activos: ' + $f.AvNames) 'Desinstalar el que sobra con la opcion 79: Microsoft Defender basta' }
+    return $out
+}
+
+# Tareas de telemetria y publicidad de fabricantes. Nunca actualizadores de navegadores, Java, Adobe o Zoom:
+# traen parches de seguridad y desactivarlos casi no acelera nada.
+function Select-UpdaterTasks([string[]]$taskPaths) {
+    $rx = '(?i)HP.*(Customer Participation|Touchpoint|Analytics)|Lenovo.*(UDC|Customer Feedback)|Acer.*(Jumpstart|Collection)'
+    return @($taskPaths | Where-Object { $_ -and $_ -notmatch '(?i)^\\Microsoft\\Windows\\' -and $_ -match $rx })
+}
+
+# Recolecta los datos de Get-Bottlenecks. Cada dato en su propio try: nada aborta la revision.
+function Get-SpeedFacts {
+    $f = @{ SystemDiskType = 'Desconocido'; RamGB = 0; RamUsedPct = 0; RamModules = 0; RamSlots = 0; RamRatedMHz = 0; RamConfiguredMHz = 0
+            CpuName = ''; CpuThreads = 0; HasBattery = $false; HasOutlook = $false; VbsRunning = $false; SystemFreePct = -1; PowerSaver = $false
+            CpuPerfPct = -1; UpdaterTasks = @(); StartupCount = 0; GpuGeneric = $false; DiskIdlePct = -1; TopIoProcess = ''; AvCount = 0; AvNames = '' }
+    try {
+        $n = (Get-Partition -DriveLetter ($env:SystemDrive.TrimEnd(':')) -ErrorAction Stop).DiskNumber
+        $pd = @(Get-PhysicalDisk -ErrorAction Stop | Where-Object { [string]$_.DeviceId -eq [string]$n })[0]
+        $mt = [string]$pd.MediaType
+        if ($mt -eq 'HDD' -or $mt -eq '3') { $f.SystemDiskType = 'HDD' }
+        elseif ($mt -eq 'SSD' -or $mt -eq '4' -or [string]$pd.BusType -eq 'NVMe') { $f.SystemDiskType = 'SSD' }
+    } catch {}
+    try { $r = Get-RamStatus; $f.RamGB = [double]$r.Total; if ($r.Total -gt 0) { $f.RamUsedPct = [int][math]::Round(($r.Total - $r.Libre) * 100 / $r.Total) } } catch {}
+    try {
+        $mods = @(Get-CimInstance Win32_PhysicalMemory -ErrorAction Stop)
+        $f.RamModules = $mods.Count
+        $f.RamSlots = [int](Get-CimInstance Win32_PhysicalMemoryArray -ErrorAction Stop | Measure-Object MemoryDevices -Sum).Sum
+        $f.RamRatedMHz = [int](@($mods | ForEach-Object { [int]$_.Speed }) | Measure-Object -Maximum).Maximum
+        $c = @($mods | ForEach-Object { [int]$_.ConfiguredClockSpeed } | Where-Object { $_ -gt 0 })
+        if ($c.Count -gt 0) { $f.RamConfiguredMHz = [int]($c | Measure-Object -Minimum).Minimum }
+    } catch {}
+    try {
+        $cpu = @(Get-CimInstance Win32_Processor -ErrorAction Stop)
+        $f.CpuName = ([string]$cpu[0].Name).Trim()
+        $f.CpuThreads = [int]($cpu | Measure-Object NumberOfLogicalProcessors -Sum).Sum
+    } catch {}
+    try { $f.HasBattery = [bool](Get-CimInstance Win32_Battery -ErrorAction Stop) } catch {}
+    $f.HasOutlook = Test-Path 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\App Paths\OUTLOOK.EXE'
+    try { $dg = Get-CimInstance -Namespace 'root\Microsoft\Windows\DeviceGuard' -ClassName Win32_DeviceGuard -ErrorAction Stop; $f.VbsRunning = (@($dg.SecurityServicesRunning) -contains 2) } catch {}
+    try { $d = Get-CimInstance Win32_LogicalDisk -Filter ("DeviceID='" + $env:SystemDrive + "'") -ErrorAction Stop; $f.SystemFreePct = [int][math]::Round($d.FreeSpace * 100 / $d.Size) } catch {}
+    $f.PowerSaver = ((powercfg /getactivescheme | Out-String) -match 'a1841308-3541-4fab-bc81-f71556f20b4a')
+    $f.CpuPerfPct = Measure-CpuPerfUnderLoad
+    try {
+        $all = @(schtasks.exe /Query /FO CSV /NH 2>$null | ConvertFrom-Csv -Header 'Tarea', 'Proxima', 'Estado' | Where-Object { [string]$_.Estado -notmatch '(?i)disabled|deshabilitad' } | ForEach-Object { [string]$_.Tarea } | Select-Object -Unique)
+        $f.UpdaterTasks = @(Select-UpdaterTasks $all)
+    } catch {}
+    $global:LASTEXITCODE = 0
+    try { $f.StartupCount = @(Get-StartupEntries | Where-Object { $_.Estado -eq 'Activo' }).Count } catch {}
+    try { $f.GpuGeneric = (@(Get-CimInstance Win32_VideoController -ErrorAction Stop | Where-Object { $_.Name -match 'Basic Display|Basic Render|Standard VGA|VGA est.ndar' }).Count -gt 0) } catch {}
+    # Contadores por WMI: sus nombres no cambian con el idioma de Windows (los de Get-Counter si)
+    try {
+        $idle = @(); for ($i = 0; $i -lt 5; $i++) { $idle += [int](Get-CimInstance Win32_PerfFormattedData_PerfDisk_PhysicalDisk -Filter "Name='_Total'" -ErrorAction Stop).PercentIdleTime; Start-Sleep -Milliseconds 800 }
+        $f.DiskIdlePct = [int][math]::Min(100, ($idle | Measure-Object -Average).Average)
+        $top = @(Get-CimInstance Win32_PerfFormattedData_PerfProc_Process -ErrorAction Stop | Where-Object { $_.Name -ne '_Total' -and $_.Name -ne 'Idle' } | Sort-Object { [double]$_.IODataBytesPersec } -Descending)[0]
+        if ($top -and [double]$top.IODataBytesPersec -gt 1MB) { $f.TopIoProcess = [string]$top.Name }
+    } catch {}
+    try {
+        $on = @()
+        foreach ($a in @(Get-CimInstance -Namespace root\SecurityCenter2 -ClassName AntiVirusProduct -ErrorAction Stop)) {
+            if ((@('10', '11')) -contains (('{0:X6}' -f [int]$a.productState).Substring(2, 2))) { $on += [string]$a.displayName }
+        }
+        $f.AvCount = $on.Count; $f.AvNames = ($on -join ', ')
+    } catch {}
+    return $f
+}
+
+# % de su velocidad que alcanza el procesador con todos los hilos ocupados 5 s (-1 si no se puede medir)
+function Measure-CpuPerfUnderLoad {
+    $pool = $null; $jobs = @()
+    try {
+        $n = [Environment]::ProcessorCount
+        $pool = [System.Management.Automation.Runspaces.RunspaceFactory]::CreateRunspacePool(1, $n); $pool.Open()
+        for ($i = 0; $i -lt $n; $i++) {
+            $ps = [System.Management.Automation.PowerShell]::Create(); $ps.RunspacePool = $pool
+            [void]$ps.AddScript('$t = [DateTime]::Now.AddSeconds(6); $x = 0.0; while ([DateTime]::Now -lt $t) { for ($k = 0; $k -lt 20000; $k++) { $x += [Math]::Sqrt($k) } }')
+            $jobs += (New-Object PSObject -Property @{ P = $ps; H = $ps.BeginInvoke() })
+        }
+        Start-Sleep -Seconds 2
+        $s = @()
+        for ($i = 0; $i -lt 3; $i++) {
+            $p = @(Get-CimInstance Win32_PerfFormattedData_Counters_ProcessorInformation -Filter "Name='_Total'" -ErrorAction Stop)[0]
+            if ($null -eq $p.PercentProcessorPerformance) { return -1 }
+            $s += [double]$p.PercentProcessorPerformance; Start-Sleep -Seconds 1
+        }
+        return [int][math]::Round(($s | Measure-Object -Average).Average)
+    } catch { return -1 }
+    finally {
+        foreach ($j in $jobs) { try { [void]$j.P.EndInvoke($j.H); $j.P.Dispose() } catch {} }
+        if ($pool) { $pool.Close() }
+    }
+}
+
+# ---------- Antes y despues ----------
+function Get-SpeedMetrics {
+    $m = @{ Fecha = (Get-Date); BootSec = -1; RamPct = -1; Procesos = @(Get-Process).Count; Inicio = -1 }
+    try {
+        $e = @(Get-WinEvent -FilterHashtable @{ LogName = 'Microsoft-Windows-Diagnostics-Performance/Operational'; Id = 100 } -MaxEvents 1 -ErrorAction Stop)[0]
+        $bt = @(([xml]$e.ToXml()).Event.EventData.Data | Where-Object { $_.Name -eq 'BootTime' })[0]
+        $m.BootSec = [int][math]::Round([double]$bt.'#text' / 1000)
+    } catch {}
+    try { $r = Get-RamStatus; if ($r.Total -gt 0) { $m.RamPct = [int][math]::Round(($r.Total - $r.Libre) * 100 / $r.Total) } } catch {}
+    try { $m.Inicio = @(Get-StartupEntries | Where-Object { $_.Estado -eq 'Activo' }).Count } catch {}
+    return $m
+}
+
+# Menor es mejor en las cuatro metricas. SinDato si falta el valor o es negativo.
+function Compare-SpeedMetrics([hashtable]$antes, [hashtable]$despues) {
+    $rows = @()
+    foreach ($d in @(@('BootSec', 'Encendido de Windows', 's'), @('RamPct', 'RAM ocupada en reposo', '%'), @('Procesos', 'Procesos abiertos', ''), @('Inicio', 'Programas al inicio', ''))) {
+        $a = $antes[$d[0]]; $b = $despues[$d[0]]
+        $res = 'SinDato'
+        if ($null -ne $a -and $null -ne $b -and [double]$a -ge 0 -and [double]$b -ge 0) {
+            if ([double]$b -lt [double]$a) { $res = 'Mejor' } elseif ([double]$b -gt [double]$a) { $res = 'Peor' } else { $res = 'Igual' }
+        }
+        $rows += (New-Object PSObject -Property @{ Metrica = $d[1]; Antes = $a; Despues = $b; Unidad = $d[2]; Resultado = $res })
+    }
+    return $rows
+}
+
+function Write-SpeedPanel([object[]]$rows) {
+    Write-Host ''
+    Write-Host '     ANTES  ->  DESPUES     METRICA' -ForegroundColor White
+    foreach ($r in $rows) {
+        $col = 'DarkGray'; if ($r.Resultado -eq 'Mejor') { $col = 'Green' } elseif ($r.Resultado -eq 'Peor') { $col = 'Red' }
+        $fa = 'sin dato'; if ($null -ne $r.Antes -and [double]$r.Antes -ge 0) { $fa = [string]$r.Antes + $r.Unidad }
+        $fd = 'sin dato'; if ($null -ne $r.Despues -and [double]$r.Despues -ge 0) { $fd = [string]$r.Despues + $r.Unidad }
+        Write-Host ('   {0,8}  ->  {1,-9}   {2}' -f $fa, $fd, $r.Metrica) -ForegroundColor $col
+    }
+}
+
+# ---------- Ajustes con respaldo (la opcion 17 los deshace) ----------
+function Set-WSearchDelayed {
+    if (-not (Get-Service -Name WSearch -ErrorAction SilentlyContinue)) { return }
+    Step 'Busqueda de Windows: inicio retrasado' {
+        Set-RegTracked 'HKLM:\SYSTEM\CurrentControlSet\Services\WSearch' 'Start' 2
+        Set-RegTracked 'HKLM:\SYSTEM\CurrentControlSet\Services\WSearch' 'DelayedAutostart' 1
+    }
+}
+
+function Disable-MemoryIntegrity {
+    Write-Host '  La integridad de memoria protege contra drivers maliciosos. En procesadores antiguos los frena.' -ForegroundColor DarkGray
+    Write-Host '  Se vuelve a activar con la opcion 17.' -ForegroundColor DarkGray
+    if (-not (Confirm-Action 'Apagar la integridad de memoria? (necesita reiniciar)' $false $true)) { return }
+    Step 'Apagar la integridad de memoria' { Set-RegTracked 'HKLM:\SYSTEM\CurrentControlSet\Control\DeviceGuard\Scenarios\HypervisorEnforcedCodeIntegrity' 'Enabled' 0 }
+    $global:Results['Acelerar_Reinicio'] = $true
+}
+
+function Disable-UpdaterTasks([string[]]$tasks) {
+    $tasks = @($tasks | Where-Object { $_ })
+    if ($tasks.Count -eq 0) { return }
+    foreach ($t in $tasks) { Write-Host ('   - ' + $t) }
+    if (-not (Confirm-Action 'Desactivar estas tareas del fabricante?' $true)) { return }
+    foreach ($t in $tasks) { Disable-TaskTracked $t }
+}
+
+function Set-SysMainManual {
+    if (-not (Get-Service -Name SysMain -ErrorAction SilentlyContinue)) { return }
+    $mode = Get-SvcStartMode 'SysMain'
+    if ($mode -eq 'Manual' -or $mode -eq 'Disabled') { return }
+    Step 'SysMain en manual (menos uso de un disco mecanico)' { Save-BackupValue 'SERVICIO|SysMain' $mode; Set-Service -Name SysMain -StartupType Manual -ErrorAction Stop }
+}
+
+# ---------- Que aplicar segun el perfil ----------
+function Get-ProfileActions([string]$perfil, [hashtable]$facts, [object[]]$hallazgos) {
+    $ids = @($hallazgos | ForEach-Object { $_.Id })
+    $a = @('power')
+    if ($perfil -eq 'Vieja') { $a += 'visual' } elseif ($perfil -eq 'Laptop') { $a += 'visual?' }
+    $a += 'telemetry'
+    if ($ids -contains 'ssdfull') { $a += 'space' }
+    $hddOld = ($perfil -eq 'Vieja' -and $facts.SystemDiskType -eq 'HDD')
+    if ($hddOld -and [double]$facts.RamGB -le 4) { $a += 'sysmain' }
+    if ($hddOld -and -not $facts.HasOutlook) { $a += 'wsearch' }
+    if ($ids -contains 'tasks') { $a += 'tasks' }
+    if ($ids -contains 'vbs' -and $perfil -ne 'Moderno') { $a += 'vbs' }
+    if ([int]$facts.StartupCount -gt 0) { $a += 'startup' }
+    return ($a + @('pagefile', 'defrag'))
+}
+
+function Invoke-SpeedAction([string]$id, [hashtable]$facts) {
+    switch ($id) {
+        'power'     { M4-Power }
+        'visual'    { M4-Visual }
+        'visual?'   { if (Confirm-Action 'Quitar efectos visuales (animaciones y transparencias)? En una laptop se nota poco' $false) { M4-Visual } }
+        'telemetry' { M4-Telemetry }
+        'space'     { M1-Recycle; M1-WUCache; M3-Components }
+        'sysmain'   { Set-SysMainManual }
+        'wsearch'   { Set-WSearchDelayed }
+        'tasks'     { Disable-UpdaterTasks $facts.UpdaterTasks }
+        'vbs'       { Disable-MemoryIntegrity }
+        'startup'   { M4-Startup }
+        'pagefile'  { M2-Pagefile }
+        'defrag'    { M3-Defrag }
+    }
+}
+
+# ---------- Opcion 89 ----------
+$global:SpeedState  = Join-Path $env:ProgramData 'MGToolkit\acelerar.xml'
+$global:SpeedTask   = 'MG Toolkit - Continuar Acelerar'
+
+function Invoke-SmartSpeed([switch]$Resume) {
+    if ($Resume) {
+        $null = schtasks.exe /Delete /TN $global:SpeedTask /F 2>&1; $global:LASTEXITCODE = 0
+        $st = $null; try { $st = Import-Clixml -Path $global:SpeedState -ErrorAction Stop } catch {}
+        if (-not $st) { Write-Host '  No hay ninguna medicion de "Acelerar inteligente" pendiente.' -ForegroundColor Yellow; return }
+        Write-Host '  Windows termina de cargar sus programas: se mide en 2 minutos para que sea justo.' -ForegroundColor Cyan
+        if (Wait-CancelKey 120 'Midiendo') { Write-Host '  Cancelado.' -ForegroundColor Yellow; return }
+        $ahora = Get-SpeedMetrics
+        Write-Section 'Acelerar inteligente: resultado despues de reiniciar'
+        Write-SpeedPanel (Compare-SpeedMetrics $st['Antes'] $ahora)
+        $global:Results['Speed'] = @{ Antes = $st['Antes']; Despues = $ahora; Perfil = $st['Perfil']; Notas = $st['Notas'] }
+        Remove-Item -LiteralPath $global:SpeedState -Force -ErrorAction SilentlyContinue
+        return
+    }
+
+    Write-Section 'Acelerar inteligente'
+    Write-Host '  Midiendo el equipo y buscando que lo frena (tarda cerca de 30 segundos)...' -ForegroundColor Cyan
+    $antes = Get-SpeedMetrics
+    $facts = Get-SpeedFacts
+    $hall = @(Get-Bottlenecks $facts)
+    $fix = @($hall | Where-Object { $_.Tipo -eq 'Arreglable' })
+    $notes = @($hall | Where-Object { $_.Tipo -eq 'Nota' })
+    Write-Host ''
+    if ($hall.Count -eq 0) { Write-Host '  No se encontro nada de hardware ni de configuracion que frene este equipo.' -ForegroundColor Green }
+    foreach ($b in $fix) { Write-Host ('   [SE ARREGLA] ' + $b.Elemento + ': ' + $b.Texto) -ForegroundColor Yellow }
+    foreach ($b in $notes) { Write-Host ('   [NOTA]       ' + $b.Elemento + ': ' + $b.Texto) -ForegroundColor Gray; Write-Host ('                -> ' + $b.Solucion) -ForegroundColor DarkGray }
+
+    $p = Get-SpeedProfile $facts
+    Write-Host ''
+    Write-Host ('  Perfil: ' + $p.Perfil + '  (' + $p.Motivo + ')') -ForegroundColor Cyan
+    $sel = (Read-Host '  ENTER = usar este perfil   |   1 = PC vieja   2 = Laptop   3 = Moderno').Trim()
+    if ($sel -eq '1') { $p.Perfil = 'Vieja' } elseif ($sel -eq '2') { $p.Perfil = 'Laptop' } elseif ($sel -eq '3') { $p.Perfil = 'Moderno' }
+    if ($fix.Count -eq 0 -and $p.Perfil -eq 'Moderno') {
+        Write-Host '  No se encontro nada que frene este equipo. Los ajustes de rendimiento no le darian una mejora real.' -ForegroundColor Green
+        return
+    }
+
+    $acts = @(Get-ProfileActions $p.Perfil $facts $hall)
+    X-Restore
+    $n = 0
+    foreach ($id in $acts) {
+        $n++; if (Test-Cancel) { break }
+        Write-StepBar $n $acts.Count 'Acelerar' $id
+        Invoke-SpeedAction $id $facts
+    }
+    if (Test-Cancel) { return }
+    $despues = Get-SpeedMetrics; $despues.Remove('BootSec')
+    Write-SpeedPanel (Compare-SpeedMetrics $antes $despues)
+    if ($notes.Count -gt 0) {
+        Write-Host ''
+        Write-Host '  PARA QUE SEA AUN MAS RAPIDO (hardware o decision del tecnico):' -ForegroundColor Cyan
+        foreach ($b in $notes) { Write-Host ('   - ' + $b.Elemento + ': ' + $b.Solucion) }
+    }
+    $global:Results['Speed'] = @{ Antes = $antes; Despues = $despues; Perfil = $p.Perfil; Notas = @($notes | ForEach-Object { $_.Elemento + ': ' + $_.Solucion }) }
+    if ($global:DryRun) { return }
+    Write-Host ''
+    Write-Host '  El tiempo de encendido solo se puede medir despues de reiniciar.' -ForegroundColor DarkGray
+    if (Confirm-Action 'Reiniciar ahora para medir el encendido? (MG Toolkit se abre solo y muestra el resultado)' $false $true) {
+        if (-not (Test-Path -LiteralPath $global:InstallDir)) { New-Item -ItemType Directory -Path $global:InstallDir -Force | Out-Null }
+        @{ Antes = $antes; Perfil = $p.Perfil; Notas = $global:Results['Speed'].Notas; Fecha = (Get-Date) } | Export-Clixml -Path $global:SpeedState -Force
+        if (Register-ResumeTask $global:SpeedTask '--continuar-acelerar' 'Muestra el resultado de Acelerar inteligente de MG Toolkit despues de reiniciar. Se borra sola.') { Restart-Soon }
+        else { Write-Host '  No se pudo programar la medicion automatica. Reinicia y elige otra vez la opcion 89.' -ForegroundColor Yellow }
+    }
+}
 # =====================================================================
 #   EXTRAS
 # =====================================================================
@@ -1244,7 +1532,6 @@ function Preset-Guided {
         @{ F = 'Limpieza';        N = 'Vaciar registros de eventos';                                  A = { M1-EventLogs } },
         @{ F = 'Memoria RAM';     N = 'Cerrar procesos innecesarios en segundo plano';                A = { M2-KillBloat } },
         @{ F = 'Memoria RAM';     N = 'Limpiar portapapeles e historial';                             A = { M2-Clipboard } },
-        @{ F = 'Memoria RAM';     N = 'Liberar memoria RAM (procesos y memoria en espera)';           A = { M2-WorkingSets; M2-Standby } },
         @{ F = 'Rendimiento';     N = 'Plan de energia Maximo rendimiento + CPU al 100%';             A = { M4-Power } },
         @{ F = 'Rendimiento';     N = 'Quitar efectos visuales pesados';                              A = { M4-Visual } },
         @{ F = 'Rendimiento';     N = 'Modo Juego y prioridad de GPU';                                A = { M4-Game } },
@@ -1423,7 +1710,8 @@ $global:NoteItems = @('Version de Windows', 'Compatibilidad con Windows 11', 'Ac
     'Errores de hardware WHEA (30 dias)', 'Programas que se cierran solos', 'Programas al inicio', 'winget (instalador de programas)',
     'Cifrado del disco (BitLocker)', 'SMBv1 (protocolo antiguo)', 'Escritorio remoto', 'Administradores del equipo', 'Cuenta Administrador integrada',
     'Cuentas sin contrasena obligatoria', 'Contrasenas que nunca caducan', 'Puertos abiertos peligrosos', 'Puertos abiertos a revisar', 'Puertos abiertos',
-    'Indice de confiabilidad')
+    'Indice de confiabilidad',
+    'Velocidad de la RAM', 'Doble canal de RAM', 'Integridad de memoria (VBS)', 'Procesador frenado', 'Disco al 100%', 'Antivirus duplicados')
 
 function Get-CheckKind([string]$item, [string]$status) {
     if ($global:NoteItems -contains $item) { return 'Nota' }
@@ -1449,6 +1737,13 @@ function Get-ScoreLabel([int]$score) {
     if ($score -ge 75) { return 'Bueno' }
     if ($score -ge 50) { return 'Regular' }
     return 'Malo'
+}
+
+# Agrega al diagnostico los hallazgos de velocidad que no revisaba ya
+function Add-BottleneckChecks([object[]]$hallazgos) {
+    foreach ($b in @($hallazgos | Where-Object { (@('ramxmp', 'ramch', 'vbs', 'throttle', 'disk100', 'tasks', 'av2')) -contains $_.Id })) {
+        Add-Check 'Rendimiento' $b.Elemento $b.Gravedad $b.Texto $b.Solucion
+    }
 }
 
 function Get-FixablePending { return @($global:Checks | Where-Object { $_.Tipo -eq 'Arreglable' -and ($_.Estado -eq 'CRITICO' -or $_.Estado -eq 'ATENCION') }) }
@@ -1722,6 +2017,8 @@ function Get-Diagnostics {
     if ($st -gt 10) { Add-Check 'Rendimiento' 'Programas al inicio' 'ATENCION' ([string]$st + ' programas arrancan con Windows') 'Desactivar los innecesarios con la opcion 12.' }
     else { Add-Check 'Rendimiento' 'Programas al inicio' 'OK' ([string]$st + ' programas arrancan con Windows') }
 
+    try { Add-BottleneckChecks (Get-Bottlenecks (Get-SpeedFacts)) } catch { Write-Log ('[AVISO] Revision de velocidad: ' + $_.Exception.Message) }
+
     # ------------------------- INTERNET -------------------------
     $ping = Test-Connection -ComputerName 1.1.1.1 -Count 2 -Quiet -ErrorAction SilentlyContinue
     $dns = Test-DnsName 'www.microsoft.com'
@@ -1860,7 +2157,7 @@ function Preset-Auto {
             @{ F = 'Limpieza';        N = 'Temporales, cache de Windows Update y volcados';     A = { M1-UserTemp; M1-WinTemp; M1-WUCache; M1-Dumps } },
             @{ F = 'Limpieza';        N = 'Cache de la Tienda, navegadores e iconos';           A = { M1-Store; M1-Browsers; M1-Thumbs } },
             @{ F = 'Limpieza';        N = 'Papelera y cache DNS';                               A = { M1-Recycle; M1-DNS } },
-            @{ F = 'Memoria RAM';     N = 'Liberar memoria RAM';                                A = { M2-KillBloat; M2-Clipboard; M2-WorkingSets; M2-Standby } },
+            @{ F = 'Memoria RAM';     N = 'Cerrar procesos innecesarios y limpiar el portapapeles'; A = { M2-KillBloat; M2-Clipboard } },
             @{ F = 'Rendimiento';     N = 'Energia, efectos visuales y modo juego';             A = { M4-Power; M4-Visual; M4-Game } },
             @{ F = 'Rendimiento';     N = 'Telemetria, archivo de paginacion y temporizador';   A = { M4-Telemetry; M2-Pagefile; M2-Timer } },
             @{ F = 'Reparacion';      N = 'DISM: reparar imagen de Windows (10-30 min)';        A = { M3-DISM; M3-Components } },
@@ -4942,13 +5239,24 @@ function Remove-Fix100Task { $null = schtasks.exe /Delete /TN $global:Fix100Task
 function Clear-Fix100 { Remove-Item -LiteralPath $global:Fix100State -Force -ErrorAction SilentlyContinue; Remove-Fix100Task }
 
 # Tarea "al iniciar sesion" del mismo usuario, con privilegios altos, que vuelve a abrir MG Toolkit
-function Register-Fix100Resume {
+function Register-Fix100Resume { return (Register-ResumeTask $global:Fix100Task '--continuar-100' 'Continua "Dejar al 100%" de MG Toolkit despues de reiniciar. Se borra sola al terminar.') }
+
+# Tarea "al iniciar sesion" del mismo usuario con privilegios altos. Ejecuta una copia en ProgramData que solo
+# los administradores pueden cambiar: el .bat descargado lo podria modificar cualquier programa del usuario.
+function Register-ResumeTask([string]$taskName, [string]$arg, [string]$desc) {
+    $copy = Join-Path $global:InstallDir 'MGToolkit.bat'
+    try {
+        if (-not (Test-Path -LiteralPath $global:InstallDir)) { New-Item -ItemType Directory -Path $global:InstallDir -Force | Out-Null }
+        $null = icacls.exe $global:InstallDir /inheritance:r /grant:r '*S-1-5-32-544:(OI)(CI)F' '*S-1-5-18:(OI)(CI)F' '*S-1-5-32-545:(OI)(CI)RX' 2>&1
+        if ($env:OPT_SELF -ne $copy) { Copy-Item -LiteralPath $env:OPT_SELF -Destination $copy -Force -ErrorAction Stop }
+    } catch { Write-Log ('[ERROR] No se pudo copiar MG Toolkit a ' + $global:InstallDir + ': ' + $_.Exception.Message); return $false }
     $user = Enc-Html ([Security.Principal.WindowsIdentity]::GetCurrent().Name)
-    $bat  = Enc-Html $env:OPT_SELF
+    $bat  = Enc-Html $copy
+    $desc = Enc-Html $desc
     $xml = @"
 <?xml version="1.0" encoding="UTF-16"?>
 <Task version="1.2" xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task">
-  <RegistrationInfo><Description>Continua "Dejar al 100%" de MG Toolkit despues de reiniciar. Se borra sola al terminar.</Description></RegistrationInfo>
+  <RegistrationInfo><Description>$desc</Description></RegistrationInfo>
   <Triggers><LogonTrigger><Enabled>true</Enabled><UserId>$user</UserId><Delay>PT15S</Delay></LogonTrigger></Triggers>
   <Principals><Principal id="Author"><UserId>$user</UserId><LogonType>InteractiveToken</LogonType><RunLevel>HighestAvailable</RunLevel></Principal></Principals>
   <Settings>
@@ -4958,12 +5266,12 @@ function Register-Fix100Resume {
     <ExecutionTimeLimit>PT0S</ExecutionTimeLimit>
     <Enabled>true</Enabled>
   </Settings>
-  <Actions Context="Author"><Exec><Command>cmd.exe</Command><Arguments>/c ""$bat" --continuar-100"</Arguments></Exec></Actions>
+  <Actions Context="Author"><Exec><Command>cmd.exe</Command><Arguments>/c ""$bat" $arg"</Arguments></Exec></Actions>
 </Task>
 "@
-    $file = Join-Path $env:TEMP 'mg_fix100_task.xml'
+    $file = Join-Path $env:TEMP 'mg_resume_task.xml'
     [IO.File]::WriteAllText($file, $xml, [Text.Encoding]::Unicode)
-    $out = schtasks.exe /Create /TN $global:Fix100Task /XML $file /F 2>&1
+    $out = schtasks.exe /Create /TN $taskName /XML $file /F 2>&1
     $ok = ($LASTEXITCODE -eq 0)
     Remove-Item -LiteralPath $file -Force -ErrorAction SilentlyContinue
     if (-not $ok) { Write-Log ('[ERROR] No se pudo crear la tarea de continuacion: ' + ($out | Out-String)) }
@@ -5072,6 +5380,7 @@ function Get-Fix100Actions([array]$todo) {
         elseif ($e -like 'Espacio en*') { & $add 'space' 'Limpieza' 'Liberar espacio: papelera, cache de Windows Update y componentes viejos' { M1-Recycle; M1-WUCache; M3-Components } $false }
         elseif ($e -eq 'Drivers faltantes' -or $e -eq 'Dispositivos con error') { & $add 'drv' 'Drivers' 'Instalar drivers de Windows Update y volver a detectar el hardware' { Install-WUDriversAuto; Invoke-HardwareRescan } $true }
         elseif ($e -eq 'Imagen de Windows (DISM)' -or $e -eq 'Archivos del sistema (SFC)') { & $add 'dismsfc' 'Reparacion' 'Repetir DISM y SFC' { M3-DISM; M3-SFC } $true }
+        elseif ($e -eq 'Tareas de fabricantes en segundo plano') { & $add 'tasks' 'Rendimiento' 'Desactivar tareas de telemetria del fabricante' { Disable-UpdaterTasks (Get-SpeedFacts).UpdaterTasks } $false }
         elseif ($e -eq 'Plan de energia') { & $add 'power' 'Rendimiento' 'Quitar el modo de ahorro de energia' { M4-Power } $false }
         elseif ($e -eq 'Internet') { & $add 'dns' 'Red' 'Reparar el DNS (cache y Winsock)' { M1-DNS; Step 'Restablecer Winsock' { netsh.exe winsock reset } } $true }
         elseif ($c.Categoria -eq 'Programas esenciales') { & $add 'apps' 'Programas' 'Instalar los programas esenciales que faltan' { Install-MissingAuto } $false }
@@ -7549,6 +7858,11 @@ if ($global:Fix100Resume) {
     try { Invoke-Task 'Dejar al 100%' { Invoke-FixTo100 -Resume } }
     catch { Write-Host ('   Error al continuar: ' + $_.Exception.Message) -ForegroundColor Red; Write-Log ('[ERROR] Continuar al 100: ' + $_.Exception.Message); Wait-Enter }
 }
+# Despues de reiniciar por "Acelerar inteligente": mostrar el resultado antes del menu
+if ($global:SpeedResume) {
+    try { Invoke-Task 'Acelerar inteligente' { Invoke-SmartSpeed -Resume } }
+    catch { Write-Host ('   Error al continuar: ' + $_.Exception.Message) -ForegroundColor Red; Write-Log ('[ERROR] Continuar acelerar: ' + $_.Exception.Message); Wait-Enter }
+}
 
 while ($true) {
     $global:GoMain = $false
@@ -7572,6 +7886,7 @@ while ($true) {
         (New-MI '58' 'Buscar archivos duplicados'),
         (New-MI '80' 'Borrar cache de Teams y Outlook')))
     [void]$S.Add(@((New-MH 'VELOCIDAD'),
+        (New-MI '89' 'Acelerar inteligente (detecta que lo frena)'),
         (New-MI '10' 'Poner en maximo rendimiento'),
         (New-MI '11' 'Liberar memoria RAM'),
         (New-MI '12' 'Programas que arrancan con Windows'),
@@ -7678,6 +7993,7 @@ while ($true) {
     try {
         switch ($op) {
             '100' { Invoke-Task 'Dejar al 100%' { Invoke-FixTo100 } }
+            '89' { Invoke-Task 'Acelerar inteligente' { Invoke-SmartSpeed } }
             '1'  { Invoke-Task 'Hacer todo preguntando' { Preset-Guided } }
             '2'  { Invoke-Task 'Hacer todo automatico' { Preset-Auto } }
             '3'  { Invoke-Task 'Revisar el equipo e informe' { Report-Only } -Simple }
