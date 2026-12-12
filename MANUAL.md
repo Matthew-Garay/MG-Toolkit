@@ -73,7 +73,9 @@ Cuando el programa pregunta, responde:
 ## 3. Las opciones
 
 **Hacer todo (terminan con un informe)**
-- **100** **Dejar al 100%**: revisa, hace el mantenimiento completo, arregla cada pendiente, **reinicia solo y continúa al iniciar sesión** hasta que no quede nada que el software pueda arreglar (máximo 5 rondas). Después de cada reinicio hay 15 segundos para cancelar con la tecla `C`. Si se interrumpe, la opción 100 lo retoma donde se quedó
+- **100** **Dejar al 100%**: revisa, hace el mantenimiento completo, arregla cada pendiente, **reinicia solo y continúa al iniciar sesión** hasta que no quede nada que el software pueda arreglar (máximo 5 rondas). Después de cada reinicio hay 15 segundos para cancelar con la tecla `C`. Si se interrumpe, la opción 100 lo retoma donde se quedó. Incluye limpieza de navegadores y papelera, cierre de procesos innecesarios, los ajustes de velocidad de la opción 89 que no necesitan preguntar y el reinicio de servicios trabados
+- **89** **Acelerar inteligente**: revisa qué frena al equipo, propone un perfil (PC vieja, laptop o moderna) que puedes cambiar, aplica solo lo útil para ese perfil y muestra el antes y el después. Lo de hardware (SSD, RAM, pasta térmica, XMP en la BIOS) queda como recomendación. Puede reiniciar y medir el encendido solo. Todo se deshace con la opción **17**
+- Las opciones **100**, **2** y **89** abren una **ventana de progreso** con cada paso en vivo; el botón **Cancelar** equivale a Ctrl+C. Las preguntas se siguen respondiendo en la consola
 - **1** Todo preguntando paso a paso · **2** Todo automático · **3** Solo revisar (no cambia nada)
 - Todos muestran una barra de progreso ("Paso 3 de 12") y terminan con un panel de **antes y después** en colores
 
