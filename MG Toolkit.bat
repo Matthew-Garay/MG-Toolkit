@@ -179,6 +179,7 @@ function Reset-Cancel { if ($global:CtrlCOk) { [MGCtrlC]::Hit = $false } }
 function Write-Log([string]$msg) {
     $line = (Get-Date -Format 'yyyy-MM-dd HH:mm:ss') + '  ' + $msg
     try { Add-Content -LiteralPath $global:LogFile -Value $line } catch {}
+    Add-GuiLog ((Get-Date -Format 'HH:mm:ss') + '  ' + $msg)
 }
 
 $osInfo = Get-CimInstance Win32_OperatingSystem
@@ -222,6 +223,7 @@ function Write-StepBar([int]$n, [int]$total, [string]$fase, [string]$text) {
     Write-Host ('  ' + $fase.ToUpper() + ': ') -NoNewline -ForegroundColor Magenta
     Write-Host $text -ForegroundColor White
     Write-Log ('[PASO ' + $n + '/' + $total + '] ' + $fase + ': ' + $text)
+    Set-GuiStep $pct ($fase + ': ' + $text + '   (paso ' + $n + ' de ' + $total + ')')
 }
 
 function Write-Box([string[]]$lines, [string]$color = 'Cyan', [int]$width = 84) {
@@ -274,6 +276,74 @@ function Compare-Num([double]$before, [double]$after, [bool]$higherIsBetter = $t
     return -1
 }
 
+# ---------- Ventana de progreso: el usuario ve cada paso y cada accion en vivo ----------
+# La consola sigue funcionando igual; la ventana solo muestra. Se actualiza en cada paso y en cada linea del log.
+$global:Gui = $null
+
+function Open-ProgressWindow([string]$title) {
+    if ($global:Maint -or $global:Gui) { return }
+    try {
+        Add-Type -AssemblyName System.Windows.Forms, System.Drawing -ErrorAction Stop
+        [Windows.Forms.Application]::EnableVisualStyles()
+        $bg =[Drawing.Color]::FromArgb(30, 30, 30); $fg = [Drawing.Color]::FromArgb(235, 235, 235); $accent = [Drawing.Color]::FromArgb(62, 166, 255)
+        $f = New-Object Windows.Forms.Form
+        $f.Text = 'MG Toolkit - ' + $title; $f.Width = 760; $f.Height = 520; $f.StartPosition = 'Manual'; $f.BackColor = $bg; $f.ForeColor = $fg
+        $wa = [Windows.Forms.Screen]::PrimaryScreen.WorkingArea
+        $f.Left = [math]::Max(0, $wa.Right - $f.Width - 20); $f.Top = [math]::Max(0, $wa.Top + 40)
+        $f.Font = New-Object Drawing.Font('Segoe UI', 9)
+        $h = New-Object Windows.Forms.Label; $h.Text = $title; $h.Font = New-Object Drawing.Font('Segoe UI Semibold', 15); $h.ForeColor = $accent
+        $h.SetBounds(20, 14, 700, 32)
+        $step = New-Object Windows.Forms.Label; $step.Text = 'Preparando...'; $step.Font = New-Object Drawing.Font('Segoe UI', 11); $step.SetBounds(20, 52, 700, 24)
+        $bar = New-Object Windows.Forms.ProgressBar; $bar.SetBounds(20, 82, 700, 18); $bar.Maximum = 100
+        $pct = New-Object Windows.Forms.Label; $pct.Text = '0%'; $pct.SetBounds(20, 104, 700, 18); $pct.ForeColor = [Drawing.Color]::Silver
+        $log = New-Object Windows.Forms.ListBox; $log.SetBounds(20, 128, 700, 300); $log.BackColor = [Drawing.Color]::FromArgb(20, 20, 20); $log.ForeColor = $fg
+        $log.BorderStyle = 'None'; $log.Font = New-Object Drawing.Font('Consolas', 9); $log.HorizontalScrollbar = $true
+        $log.Anchor = 'Top, Bottom, Left, Right'; $bar.Anchor = 'Top, Left, Right'; $step.Anchor = 'Top, Left, Right'
+        $btn = New-Object Windows.Forms.Button; $btn.Text = 'Cancelar'; $btn.SetBounds(600, 440, 120, 30); $btn.Anchor = 'Bottom, Right'
+        $btn.FlatStyle = 'Flat'; $btn.BackColor = [Drawing.Color]::FromArgb(60, 60, 60)
+        $btn.Add_Click({
+            if ($global:Gui.Done) { $global:Gui.Form.Close(); return }
+            if ($global:CtrlCOk) { [MGCtrlC]::Hit = $true }
+            $global:Gui.Button.Text = 'Cancelando...'; $global:Gui.Button.Enabled = $false
+        })
+        $f.Controls.AddRange(@($h, $step, $bar, $pct, $log, $btn))
+        $global:Gui = @{ Form = $f; Step = $step; Bar = $bar; Pct = $pct; Log = $log; Button = $btn; Done = $false }
+        $f.Show()
+        [Windows.Forms.Application]::DoEvents()
+    } catch { $global:Gui = $null; Write-Log ('[AVISO] Sin ventana de progreso: ' + $_.Exception.Message) }
+}
+
+function Update-Gui { if ($global:Gui -and -not $global:Gui.Form.IsDisposed) { try { [Windows.Forms.Application]::DoEvents() } catch {} } }
+
+function Set-GuiStep([int]$pct, [string]$text) {
+    if (-not $global:Gui -or $global:Gui.Form.IsDisposed) { return }
+    $global:Gui.Bar.Value = [math]::Max(0, [math]::Min(100, $pct)); $global:Gui.Pct.Text = [string]$pct + '%'; $global:Gui.Step.Text = $text
+    Update-Gui
+}
+
+function Add-GuiLog([string]$line) {
+    if (-not $global:Gui -or $global:Gui.Form.IsDisposed) { return }
+    $l = $global:Gui.Log
+    [void]$l.Items.Add($line)
+    if ($l.Items.Count -gt 800) { $l.Items.RemoveAt(0) }
+    $l.TopIndex = [math]::Max(0, $l.Items.Count - 1)
+    Update-Gui
+}
+
+# Al terminar la ventana queda abierta con el resultado hasta que el usuario la cierra
+function Close-ProgressWindow([string]$final) {
+    $g = $global:Gui
+    if (-not $g) { return }
+    try {
+        if ($g.Form.IsDisposed) { return }
+        $g.Done = $true
+        if (Test-Cancel) { $g.Step.Text = 'Cancelado' } else { $g.Bar.Value = 100; $g.Pct.Text = '100%'; $g.Step.Text = 'Terminado' }
+        if ($final) { [void]$g.Log.Items.Add(''); [void]$g.Log.Items.Add($final); $g.Log.TopIndex = $g.Log.Items.Count - 1 }
+        $g.Button.Text = 'Cerrar'; $g.Button.Enabled = $true
+        $g.Form.Hide(); [void]$g.Form.ShowDialog()
+    } catch {} finally { $global:Gui = $null; try { $g.Form.Dispose() } catch {} }
+}
+
 # $risky = $true: accion delicada, se pregunta siempre aunque se haya elegido "si a todo"
 function Confirm-Action([string]$q, [bool]$autoAnswer = $false, [bool]$risky = $false) {
     if (Test-Cancel) { return $false }
@@ -291,6 +361,7 @@ function Confirm-Action([string]$q, [bool]$autoAnswer = $false, [bool]$risky = $
     $opts = '(S = si / N = no / T = si a todo)'
     if ($risky) { $opts = '(S = si / N = no)' }
     while ($true) {
+        Add-GuiLog ('>>> RESPONDE EN LA CONSOLA: ' + $q)
         $r = Read-Host ('  ' + $q + ' ' + $opts)
         if (Test-Cancel) { return $false }
         if (-not $risky -and $r -match '^\s*[tT]') {
@@ -366,7 +437,10 @@ function Invoke-Live([string]$desc, [string]$exe, [string]$arguments) {
     Write-Host ('  -> ' + $desc) -ForegroundColor White
     Write-Log ('[EJECUTANDO] ' + $exe + ' ' + $arguments)
     try {
-        $p = Start-Process -FilePath $exe -ArgumentList $arguments -NoNewWindow -Wait -PassThru
+        $p = Start-Process -FilePath $exe -ArgumentList $arguments -NoNewWindow -PassThru
+        $null = $p.Handle   # sin esto ExitCode puede quedar vacio al no usar -Wait
+        while (-not $p.HasExited) { Update-Gui; Start-Sleep -Milliseconds 200 }   # la ventana de progreso sigue respondiendo
+        $p.WaitForExit()
         $global:LastLive = $p.ExitCode
         if (Test-Cancel) { Write-Host '     Cancelado con Ctrl+C.' -ForegroundColor Yellow; Write-Log ('[CANCELADO] ' + $desc) }
         elseif ($p.ExitCode -eq 0) { Write-Log ('[OK] ' + $desc); Add-Result 'OK' $desc '' }
@@ -1350,6 +1424,19 @@ function Invoke-SpeedAction([string]$id, [hashtable]$facts) {
         'startup'   { M4-Startup }
         'pagefile'  { M2-Pagefile }
         'defrag'    { M3-Defrag }
+    }
+}
+
+# Opcion 100: los ajustes de "Acelerar inteligente" que no necesitan preguntar
+# (sin el administrador de inicio, que es interactivo, ni VBS ni efectos en laptop, que siempre preguntan)
+function Invoke-SpeedAuto {
+    $facts = Get-SpeedFacts
+    $p = Get-SpeedProfile $facts
+    Write-Host ('  Perfil: ' + $p.Perfil + '  (' + $p.Motivo + ')') -ForegroundColor Cyan
+    Write-Log ('Perfil de velocidad: ' + $p.Perfil + ' - ' + $p.Motivo)
+    foreach ($id in @(Get-ProfileActions $p.Perfil $facts @(Get-Bottlenecks $facts) | Where-Object { @('startup', 'vbs', 'visual?') -notcontains $_ })) {
+        if (Test-Cancel) { break }
+        Invoke-SpeedAction $id $facts
     }
 }
 
@@ -5348,10 +5435,14 @@ function Get-Fix100BaseSteps {
         @{ F = 'Respaldo';        N = 'Crear punto de restauracion';                          A = { X-Restore } },
         @{ F = 'Limpieza';        N = 'Temporales, cache de Windows Update, volcados y DNS';  A = { M1-UserTemp; M1-WinTemp; M1-WUCache; M1-Dumps; M1-DNS } },
         @{ F = 'Limpieza';        N = 'Cache de la Tienda y de iconos';                       A = { M1-Store; M1-Thumbs } },
+        @{ F = 'Limpieza';        N = 'Cache de navegadores y papelera';                      A = { M1-Browsers; M1-Recycle } },
+        @{ F = 'Memoria RAM';     N = 'Cerrar procesos innecesarios';                         A = { M2-KillBloat; M2-Clipboard } },
+        @{ F = 'Velocidad';       N = 'Acelerar segun el hardware (energia, telemetria, disco)'; A = { Invoke-SpeedAuto; M4-Game } },
         @{ F = 'Seguridad';       N = 'Actualizar Defender y analisis rapido de virus';       A = { Update-DefenderSignatures; T-DefenderQuick } },
         @{ F = 'Reparacion';      N = 'DISM: reparar imagen de Windows (10-30 min)';          A = { M3-DISM; M3-Components } },
         @{ F = 'Reparacion';      N = 'SFC: reparar archivos del sistema';                    A = { M3-SFC } },
         @{ F = 'Reparacion';      N = 'CHKDSK: revisar el disco';                             A = { M3-Chkdsk } },
+        @{ F = 'Reparacion';      N = 'Reiniciar servicios trabados';                         A = { M3-Services } },
         @{ F = 'Actualizaciones'; N = 'Instalar actualizaciones de Windows';                  A = { X-WindowsUpdate } },
         @{ F = 'Actualizaciones'; N = 'Instalar drivers de Windows Update';                   A = { Install-WUDriversAuto } },
         @{ F = 'Actualizaciones'; N = 'Actualizar programas (winget)';                        A = { X-Winget } }
@@ -5534,7 +5625,7 @@ function Invoke-FixTo100([switch]$Resume) {
     try { Start-Process $path } catch {}
 }
 
-function Invoke-Task([string]$name, [scriptblock]$body, [switch]$Simple) {
+function Invoke-Task([string]$name, [scriptblock]$body, [switch]$Simple, [switch]$Window) {
     $global:Freed = [int64]0; $global:Errors = 0; $global:Warnings = 0; $global:YesAll = $false
     Reset-Cancel
     Clear-Host
@@ -5543,11 +5634,19 @@ function Invoke-Task([string]$name, [scriptblock]$body, [switch]$Simple) {
     if ($global:DryRun) { Write-Host '  (MODO SIMULACION: no se cambia nada)' -ForegroundColor Black -BackgroundColor Yellow }
     if ($global:CtrlCOk) { Write-Host '  (Ctrl+C = cancelar esta tarea y volver al menu)' -ForegroundColor DarkGray }
     Write-Log ('##### INICIO: ' + $name + ' #####')
+    if ($Window) { Open-ProgressWindow $name }
     $free0 = Get-FreeBytes
     $t0 = Get-Date
+    $sc0 = $global:LastScore
     & $body
     $dur = (Get-Date) - $t0
     $cancel = Test-Cancel
+    if ($Window) {
+        $fin = 'Listo.'
+        if ($cancel) { $fin = 'Cancelado: los pasos que faltaban no se hicieron.' }
+        elseif ($null -ne $global:LastScore -and $global:LastScore -ne $sc0) { $fin = 'Listo. Puntuacion de Windows: ' + $global:LastScore + ' / 100.' }
+        Close-ProgressWindow ($fin + '   Errores: ' + $global:Errors + '   Avisos: ' + $global:Warnings + '   Duracion: ' + $dur.ToString('hh\:mm\:ss'))
+    }
     if ($name -ne 'Hoja de servicio') {
         $tn = $name; $lib = $global:Freed
         if ($global:DryRun) { $tn += ' (simulacion)'; $lib = 0 }
@@ -7855,12 +7954,12 @@ try { $global:Before = Get-Snapshot } catch {}
 
 # Despues de un reinicio de "Dejar al 100%": seguir solo antes de mostrar el menu
 if ($global:Fix100Resume) {
-    try { Invoke-Task 'Dejar al 100%' { Invoke-FixTo100 -Resume } }
+    try { Invoke-Task 'Dejar al 100%' { Invoke-FixTo100 -Resume } -Window }
     catch { Write-Host ('   Error al continuar: ' + $_.Exception.Message) -ForegroundColor Red; Write-Log ('[ERROR] Continuar al 100: ' + $_.Exception.Message); Wait-Enter }
 }
 # Despues de reiniciar por "Acelerar inteligente": mostrar el resultado antes del menu
 if ($global:SpeedResume) {
-    try { Invoke-Task 'Acelerar inteligente' { Invoke-SmartSpeed -Resume } }
+    try { Invoke-Task 'Acelerar inteligente' { Invoke-SmartSpeed -Resume } -Window }
     catch { Write-Host ('   Error al continuar: ' + $_.Exception.Message) -ForegroundColor Red; Write-Log ('[ERROR] Continuar acelerar: ' + $_.Exception.Message); Wait-Enter }
 }
 
@@ -7992,10 +8091,10 @@ while ($true) {
     if (Test-Cancel) { continue }
     try {
         switch ($op) {
-            '100' { Invoke-Task 'Dejar al 100%' { Invoke-FixTo100 } }
-            '89' { Invoke-Task 'Acelerar inteligente' { Invoke-SmartSpeed } }
+            '100' { Invoke-Task 'Dejar al 100%' { Invoke-FixTo100 } -Window }
+            '89' { Invoke-Task 'Acelerar inteligente' { Invoke-SmartSpeed } -Window }
             '1'  { Invoke-Task 'Hacer todo preguntando' { Preset-Guided } }
-            '2'  { Invoke-Task 'Hacer todo automatico' { Preset-Auto } }
+            '2'  { Invoke-Task 'Hacer todo automatico' { Preset-Auto } -Window }
             '3'  { Invoke-Task 'Revisar el equipo e informe' { Report-Only } -Simple }
             '4'  { Invoke-Task 'Borrar archivos temporales y basura' { M1-UserTemp; M1-WinTemp; M1-WUCache; M1-Dumps; M1-Store; M1-Thumbs; M1-DNS; M3-Components } }
             '5'  { Invoke-Task 'Borrar cache de navegadores' { M1-Browsers } }
@@ -8093,6 +8192,7 @@ while ($true) {
         Write-Host ('   Ocurrio un error inesperado: ' + $_.Exception.Message) -ForegroundColor Red
         Write-Host '   El programa sigue abierto y vuelve al menu principal. El detalle quedo en el log (opcion 40).' -ForegroundColor Yellow
         Write-Log ('[ERROR INESPERADO] opcion ' + $op + ': ' + $_.Exception.Message + ' ' + $_.InvocationInfo.PositionMessage)
+        Close-ProgressWindow ('Error inesperado: ' + $_.Exception.Message)
         Wait-Enter
     }
 }
