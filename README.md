@@ -9,7 +9,7 @@ Usa solo herramientas que ya trae Windows (DISM, SFC, CHKDSK, Microsoft Defender
 ```
   ==================================================================  Matthew Garay
         MG Toolkit  -  Herramientas de Limpieza y Optimizacion de Windows
-                       v1.4.0   |   Creado por Matthew Garay
+                       v2.0.0   |   Creado por Matthew Garay
   ==================================================================
    HACER TODO (con informe al final)        RED E INTERNET                            REPARACION
   100  DEJAR AL 100% (arregla, reinicia...)  43  Probar internet (velocidad y fallas)  25  Reparar archivos de Windows
@@ -23,10 +23,17 @@ Usa solo herramientas que ya trae Windows (DISM, SFC, CHKDSK, Microsoft Defender
 
 Desde la v1.1 el menú se muestra en **3 columnas** (en ventanas angostas pasa a 2 o 1), **todo vuelve al menú principal** al terminar, **Ctrl+C cancela solo la tarea** en curso y un error inesperado **ya no cierra el programa**.
 
+## Novedades de la v2.0
+
+- **Numeracion ordenada del 1 al 91.** Cambian los numeros de las opciones: si usas `--opcion N` en scripts, revisa la tabla del MANUAL.md.
+- Encabezado del menu rediseñado. Se quito el nombre del autor de la parte superior.
+- **Acelerar inteligente** pasa a ser la opción **92** y **Dejar al 100%** la opción **1**.
+- Nuevas opciones 51 (salud del disco, SMART) y 52 (temperaturas).
+
 ## Novedades de la v1.5
 
-- **Acelerar inteligente (opción 89):** detecta qué frena al equipo (disco mecánico, RAM lenta o en un solo canal, disco lleno, procesador frenado por temperatura, disco al 100 %, antivirus duplicados, telemetría del fabricante), aplica solo lo útil según el hardware (PC vieja, laptop o moderna) y mide el antes y el después, incluido el tiempo de encendido tras reiniciar.
-- **Ventana de progreso** en las opciones 100, 2 y 89: muestra el paso actual, la barra y cada acción en vivo, con un botón para cancelar. Al terminar queda abierta con el resultado.
+- **Acelerar inteligente (opción 92):** detecta qué frena al equipo (disco mecánico, RAM lenta o en un solo canal, disco lleno, procesador frenado por temperatura, disco al 100 %, antivirus duplicados, telemetría del fabricante), aplica solo lo útil según el hardware (PC vieja, laptop o moderna) y mide el antes y el después, incluido el tiempo de encendido tras reiniciar.
+- **Ventana de progreso** en las opciones 1, 3 y 92: muestra el paso actual, la barra y cada acción en vivo, con un botón para cancelar. Al terminar queda abierta con el resultado.
 - **Dejar al 100% hace todo el mantenimiento:** además de reparar, limpia navegadores y papelera, cierra procesos innecesarios, aplica los ajustes de velocidad según el hardware y reinicia servicios trabados.
 - Los modos automáticos ya no aplican ajustes que no aceleran o perjudican (vaciar la RAM de los programas, apagar apps en segundo plano, CPU al 100 % fijo en laptops).
 - Nunca se desactivan los actualizadores de navegadores, Adobe, Java o Zoom: traen parches de seguridad.

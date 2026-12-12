@@ -1,5 +1,16 @@
 # Changelog
 
+## 2.0.0
+
+- **Numeracion nueva y ordenada:** las opciones van del 1 al 91 en el orden del menu. Antes tenian numeros sueltos (100, 57, 80...).
+- **Cambio que rompe compatibilidad:** si usabas --opcion N en scripts o tareas programadas, revisa los numeros con la tabla de MANUAL.md.
+- Menu: linea de ayuda para quien no sabe por donde empezar ("escribe 1").
+- Encabezado del menu rediseñado como recuadro. Se quito el nombre del autor de la parte superior y del titulo de la ventana.
+- Nueva opcion 51: salud del disco (SMART), con desgaste, errores y temperatura de cada disco.
+- Nueva opcion 52: temperaturas de procesador, grafica y discos, cuando el equipo las informa a Windows.
+- Manual, README y mensajes del programa actualizados a la nueva numeracion.
+- Acelerar inteligente (antes 89) pasa a ser la opcion 92, agregada al final para no volver a mover los demas numeros.
+
 ## 1.5.0
 
 - Nueva opción 89 "Acelerar inteligente": detecta qué frena al equipo, aplica solo lo útil según el hardware (PC vieja, laptop o moderna) y mide el antes y el después, incluido el encendido tras reiniciar.

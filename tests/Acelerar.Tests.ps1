@@ -1,4 +1,4 @@
-# Pruebas de "Acelerar inteligente" (opcion 89)
+# Pruebas de "Acelerar inteligente" (opcion 92)
 Import-MGFunctions @('Test-OldCpu', 'Get-SpeedProfile', 'Get-Bottlenecks', 'Select-UpdaterTasks')
 
 # Equipo moderno sano; cada prueba cambia solo lo que le importa
