@@ -1,5 +1,12 @@
 # Changelog
 
+## 2.1.0
+
+- Nueva opción 93 "Buscar malware escondido": inicio, tareas programadas, servicios, extensiones y políticas de Chrome, Edge y Brave. Desactiva lo elegido con respaldo (opción 21).
+- Rendimiento: la RAM y el espacio libre se leen con .NET en vez de WMI (474 ms → 4 ms en cada dibujo del menú); el diagnóstico ya no hace la prueba de carga de CPU ni el muestreo de disco (unos 11 s menos), que quedan para la opción 92.
+- El nombre del autor vuelve al encabezado del menú, al título de la consola, a la ventana de progreso y a la interfaz gráfica.
+- Corrección: la opción 32 mandaba a la opción 21 para buscar virus; ahora manda a la 40.
+
 ## 2.0.0
 
 - **Numeracion nueva y ordenada:** las opciones van del 1 al 91 en el orden del menu. Antes tenian numeros sueltos (100, 57, 80...).

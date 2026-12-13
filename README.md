@@ -23,6 +23,12 @@ Usa solo herramientas que ya trae Windows (DISM, SFC, CHKDSK, Microsoft Defender
 
 Desde la v1.1 el menú se muestra en **3 columnas** (en ventanas angostas pasa a 2 o 1), **todo vuelve al menú principal** al terminar, **Ctrl+C cancela solo la tarea** en curso y un error inesperado **ya no cierra el programa**.
 
+## Novedades de la v2.1
+
+- **Buscar malware escondido (opción 93):** revisa programas de inicio, tareas programadas, servicios y extensiones de Chrome, Edge y Brave, y las políticas con las que el adware secuestra el navegador. Muestra solo lo sospechoso, con el motivo, y desactiva lo que elijas (se deshace con la opción 21).
+- **Más rápido:** el menú se dibuja casi al instante (la RAM se lee en 4 ms en vez de 474 ms) y el diagnóstico de las opciones 1 a 4 tarda unos 11 segundos menos.
+- El nombre del autor vuelve al encabezado del menú y a los títulos de las ventanas.
+
 ## Novedades de la v2.0
 
 - **Numeracion ordenada del 1 al 91.** Cambian los numeros de las opciones: si usas `--opcion N` en scripts, revisa la tabla del MANUAL.md.

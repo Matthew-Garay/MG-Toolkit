@@ -32,8 +32,8 @@ $ErrorActionPreference = 'Continue'
 $ProgressPreference    = 'SilentlyContinue'
 $global:AppName   = 'MG Toolkit - Herramientas de Limpieza y Optimizacion de Windows'
 $global:AppAuthor = 'Matthew Garay'
-$global:AppVer    = '2.0.0'
-try { $Host.UI.RawUI.WindowTitle = $global:AppName + ' v' + $global:AppVer } catch {}
+$global:AppVer    = '2.1.0'
+try { $Host.UI.RawUI.WindowTitle = $global:AppName + ' v' + $global:AppVer + ' - por ' + $global:AppAuthor } catch {}
 
 # ---------- Verificacion de privilegios de administrador ----------
 $principal = New-Object Security.Principal.WindowsPrincipal([Security.Principal.WindowsIdentity]::GetCurrent())
@@ -102,6 +102,7 @@ function Show-NotSupported([string]$what) {
 }
 
 function Get-FreeBytes([string]$drive = $env:SystemDrive) {
+    try { return [double](New-Object IO.DriveInfo($drive.TrimEnd('\'))).TotalFreeSpace } catch {}
     $d = @(Get-CimInstance Win32_LogicalDisk -Filter ("DeviceID='" + $drive.TrimEnd('\') + "'"))
     if ($d.Count -gt 0) { return [double]$d[0].FreeSpace }
     return [double]0
@@ -292,7 +293,7 @@ function Open-ProgressWindow([string]$title) {
         [Windows.Forms.Application]::EnableVisualStyles()
         $bg =[Drawing.Color]::FromArgb(30, 30, 30); $fg = [Drawing.Color]::FromArgb(235, 235, 235); $accent = [Drawing.Color]::FromArgb(62, 166, 255)
         $f = New-Object Windows.Forms.Form
-        $f.Text = 'MG Toolkit - ' + $title; $f.Width = 760; $f.Height = 520; $f.StartPosition = 'Manual'; $f.BackColor = $bg; $f.ForeColor = $fg
+        $f.Text = 'MG Toolkit - ' + $title + '  -  por ' + $global:AppAuthor; $f.Width = 760; $f.Height = 520; $f.StartPosition = 'Manual'; $f.BackColor = $bg; $f.ForeColor = $fg
         $wa = [Windows.Forms.Screen]::PrimaryScreen.WorkingArea
         $f.Left = [math]::Max(0, $wa.Right - $f.Width - 20); $f.Top = [math]::Max(0, $wa.Top + 40)
         $f.Font = New-Object Drawing.Font('Segoe UI', 9)
@@ -522,6 +523,11 @@ function Start-ExplorerIfNeeded {
 }
 
 function Get-RamStatus {
+    try {
+        Add-Type -AssemblyName Microsoft.VisualBasic -ErrorAction Stop
+        $ci = New-Object Microsoft.VisualBasic.Devices.ComputerInfo
+        return (New-Object PSObject -Property @{ Total = [math]::Round($ci.TotalPhysicalMemory / 1GB, 1); Libre = [math]::Round($ci.AvailablePhysicalMemory / 1GB, 2) })
+    } catch {}
     $os = Get-CimInstance Win32_OperatingSystem
     (New-Object PSObject -Property @{
         Total = [math]::Round($os.TotalVisibleMemorySize / 1MB, 1)
@@ -1248,7 +1254,8 @@ function Select-UpdaterTasks([string[]]$taskPaths) {
 }
 
 # Recolecta los datos de Get-Bottlenecks. Cada dato en su propio try: nada aborta la revision.
-function Get-SpeedFacts {
+# -Quick: sin la prueba de carga de CPU ni el muestreo del disco (unos 11 s). Lo usa el diagnostico; la opcion 92 mide todo.
+function Get-SpeedFacts([switch]$Quick) {
     $f = @{ SystemDiskType = 'Desconocido'; RamGB = 0; RamUsedPct = 0; RamModules = 0; RamSlots = 0; RamRatedMHz = 0; RamConfiguredMHz = 0
             CpuName = ''; CpuThreads = 0; HasBattery = $false; HasOutlook = $false; VbsRunning = $false; SystemFreePct = -1; PowerSaver = $false
             CpuPerfPct = -1; UpdaterTasks = @(); StartupCount = 0; GpuGeneric = $false; DiskIdlePct = -1; TopIoProcess = ''; AvCount = 0; AvNames = '' }
@@ -1278,7 +1285,7 @@ function Get-SpeedFacts {
     try { $dg = Get-CimInstance -Namespace 'root\Microsoft\Windows\DeviceGuard' -ClassName Win32_DeviceGuard -ErrorAction Stop; $f.VbsRunning = (@($dg.SecurityServicesRunning) -contains 2) } catch {}
     try { $d = Get-CimInstance Win32_LogicalDisk -Filter ("DeviceID='" + $env:SystemDrive + "'") -ErrorAction Stop; $f.SystemFreePct = [int][math]::Round($d.FreeSpace * 100 / $d.Size) } catch {}
     $f.PowerSaver = ((powercfg /getactivescheme | Out-String) -match 'a1841308-3541-4fab-bc81-f71556f20b4a')
-    $f.CpuPerfPct = Measure-CpuPerfUnderLoad
+    if (-not $Quick) { $f.CpuPerfPct = Measure-CpuPerfUnderLoad }
     try {
         $all = @(schtasks.exe /Query /FO CSV /NH 2>$null | ConvertFrom-Csv -Header 'Tarea', 'Proxima', 'Estado' | Where-Object { [string]$_.Estado -notmatch '(?i)disabled|deshabilitad' } | ForEach-Object { [string]$_.Tarea } | Select-Object -Unique)
         $f.UpdaterTasks = @(Select-UpdaterTasks $all)
@@ -1287,12 +1294,12 @@ function Get-SpeedFacts {
     try { $f.StartupCount = @(Get-StartupEntries | Where-Object { $_.Estado -eq 'Activo' }).Count } catch {}
     try { $f.GpuGeneric = (@(Get-CimInstance Win32_VideoController -ErrorAction Stop | Where-Object { $_.Name -match 'Basic Display|Basic Render|Standard VGA|VGA est.ndar' }).Count -gt 0) } catch {}
     # Contadores por WMI: sus nombres no cambian con el idioma de Windows (los de Get-Counter si)
-    try {
+    if (-not $Quick) { try {
         $idle = @(); for ($i = 0; $i -lt 5; $i++) { $idle += [int](Get-CimInstance Win32_PerfFormattedData_PerfDisk_PhysicalDisk -Filter "Name='_Total'" -ErrorAction Stop).PercentIdleTime; Start-Sleep -Milliseconds 800 }
         $f.DiskIdlePct = [int][math]::Min(100, ($idle | Measure-Object -Average).Average)
         $top = @(Get-CimInstance Win32_PerfFormattedData_PerfProc_Process -ErrorAction Stop | Where-Object { $_.Name -ne '_Total' -and $_.Name -ne 'Idle' } | Sort-Object { [double]$_.IODataBytesPersec } -Descending)[0]
         if ($top -and [double]$top.IODataBytesPersec -gt 1MB) { $f.TopIoProcess = [string]$top.Name }
-    } catch {}
+    } catch {} }
     try {
         $on = @()
         foreach ($a in @(Get-CimInstance -Namespace root\SecurityCenter2 -ClassName AntiVirusProduct -ErrorAction Stop)) {
@@ -1435,7 +1442,7 @@ function Invoke-SpeedAction([string]$id, [hashtable]$facts) {
 # Opcion 1: los ajustes de "Acelerar inteligente" que no necesitan preguntar
 # (sin el administrador de inicio, que es interactivo, ni VBS ni efectos en laptop, que siempre preguntan)
 function Invoke-SpeedAuto {
-    $facts = Get-SpeedFacts
+    $facts = Get-SpeedFacts -Quick
     $p = Get-SpeedProfile $facts
     Write-Host ('  Perfil: ' + $p.Perfil + '  (' + $p.Motivo + ')') -ForegroundColor Cyan
     Write-Log ('Perfil de velocidad: ' + $p.Perfil + ' - ' + $p.Motivo)
@@ -2109,7 +2116,7 @@ function Get-Diagnostics {
     if ($st -gt 10) { Add-Check 'Rendimiento' 'Programas al inicio' 'ATENCION' ([string]$st + ' programas arrancan con Windows') 'Desactivar los innecesarios con la opcion 16.' }
     else { Add-Check 'Rendimiento' 'Programas al inicio' 'OK' ([string]$st + ' programas arrancan con Windows') }
 
-    try { Add-BottleneckChecks (Get-Bottlenecks (Get-SpeedFacts)) } catch { Write-Log ('[AVISO] Revision de velocidad: ' + $_.Exception.Message) }
+    try { Add-BottleneckChecks (Get-Bottlenecks (Get-SpeedFacts -Quick)) } catch { Write-Log ('[AVISO] Revision de velocidad: ' + $_.Exception.Message) }
 
     # ------------------------- INTERNET -------------------------
     $ping = Test-Connection -ComputerName 1.1.1.1 -Count 2 -Quiet -ErrorAction SilentlyContinue
@@ -3229,7 +3236,7 @@ function T-Connections {
     }
     Write-Log ('Programas conectados: ' + @($rows | Group-Object ProcId).Count + ', con ubicacion inusual: ' + $warn)
     Write-Host ''
-    if ($warn -gt 0) { Write-Host '  Los programas en amarillo se ejecutan desde una carpeta poco comun. Si no los conoces, usa la opcion 21 (Buscar virus).' -ForegroundColor Yellow }
+    if ($warn -gt 0) { Write-Host '  Los programas en amarillo se ejecutan desde una carpeta poco comun. Si no los conoces, usa la opcion 40 (Buscar virus).' -ForegroundColor Yellow }
     else { Write-Host '  No se ven programas en ubicaciones sospechosas.' -ForegroundColor Green }
 }
 
@@ -5595,7 +5602,7 @@ function Get-Fix100Actions([array]$todo) {
         elseif ($e -like 'Espacio en*') { & $add 'space' 'Limpieza' 'Liberar espacio: papelera, cache de Windows Update y componentes viejos' { M1-Recycle; M1-WUCache; M3-Components } $false }
         elseif ($e -eq 'Drivers faltantes' -or $e -eq 'Dispositivos con error') { & $add 'drv' 'Drivers' 'Instalar drivers de Windows Update y volver a detectar el hardware' { Install-WUDriversAuto; Invoke-HardwareRescan } $true }
         elseif ($e -eq 'Imagen de Windows (DISM)' -or $e -eq 'Archivos del sistema (SFC)') { & $add 'dismsfc' 'Reparacion' 'Repetir DISM y SFC' { M3-DISM; M3-SFC } $true }
-        elseif ($e -eq 'Tareas de fabricantes en segundo plano') { & $add 'tasks' 'Rendimiento' 'Desactivar tareas de telemetria del fabricante' { Disable-UpdaterTasks (Get-SpeedFacts).UpdaterTasks } $false }
+        elseif ($e -eq 'Tareas de fabricantes en segundo plano') { & $add 'tasks' 'Rendimiento' 'Desactivar tareas de telemetria del fabricante' { Disable-UpdaterTasks (Get-SpeedFacts -Quick).UpdaterTasks } $false }
         elseif ($e -eq 'Plan de energia') { & $add 'power' 'Rendimiento' 'Quitar el modo de ahorro de energia' { M4-Power } $false }
         elseif ($e -eq 'Internet') { & $add 'dns' 'Red' 'Reparar el DNS (cache y Winsock)' { M1-DNS; Step 'Restablecer Winsock' { netsh.exe winsock reset } } $true }
         elseif ($c.Categoria -eq 'Programas esenciales') { & $add 'apps' 'Programas' 'Instalar los programas esenciales que faltan' { Install-MissingAuto } $false }
@@ -5811,7 +5818,7 @@ function Show-Header {
     $ram = Get-RamStatus
     $c = New-Object PSObject -Property @{ Free = (Get-FreeBytes) }
     $anchoCaja = 64
-    $tituloCaja = 'MG TOOLKIT'
+    $tituloCaja = 'MG TOOLKIT   -   por ' + $global:AppAuthor
     $versionCaja = 'v' + $global:AppVer
     $subCaja = 'Herramientas de limpieza y optimizacion de Windows'
     $espacioCaja = $anchoCaja - 2 - $tituloCaja.Length - $versionCaja.Length
@@ -6716,6 +6723,183 @@ function Disable-Smb1 {
         if ($f -and [string]$f.State -eq 'Enabled') { Step 'Quitar la caracteristica SMB 1.0 de Windows' { Disable-WindowsOptionalFeature -Online -FeatureName SMB1Protocol -NoRestart -ErrorAction Stop | Out-Null } }
     }
     Write-Host '  Reinicia el equipo para terminar. Para volver a activarlo: Caracteristicas de Windows > "Compatibilidad con el protocolo para compartir archivos SMB 1.0/CIFS".' -ForegroundColor DarkGray
+}
+
+# =====================================================================
+#   BUSCAR MALWARE ESCONDIDO (opcion 93)
+# =====================================================================
+# Por que es sospechoso un comando de inicio, tarea o servicio ('' = nada raro). Sin tocar el sistema: se prueba solo.
+function Get-SuspiciousReason([string]$cmd) {
+    $c = [string]$cmd
+    if (-not $c.Trim()) { return '' }
+    if ($c -match '(?i)\b(powershell|pwsh)(\.exe)?\b.*\s-(e|ec|enc|encodedcommand)\s') { return 'PowerShell con un comando oculto (codificado)' }
+    if ($c -match '(?i)\b(powershell|pwsh)(\.exe)?\b.*(-w(indowstyle)?\s+hidden|downloadstring|downloadfile|\biex\b|invoke-expression|frombase64string|invoke-webrequest)') { return 'PowerShell oculto o que descarga codigo de internet' }
+    if ($c -match '(?i)\bmshta(\.exe)?\b|\b(wscript|cscript)(\.exe)?\b') { return 'Script de Windows (mshta, VBS o JS), muy usado por virus' }
+    if ($c -match '(?i)\bregsvr32(\.exe)?\b.*/i:\s*https?:|\brundll32(\.exe)?\b.*(javascript:|\\AppData\\|\\Temp\\|\\Users\\Public\\)') { return 'rundll32 o regsvr32 cargando codigo de una carpeta rara o de internet' }
+    if ($c -match '(?i)\bcmd(\.exe)?\b.*/c.*(curl|bitsadmin|certutil).*https?://') { return 'Descarga archivos de internet al arrancar' }
+    if ($c -match '(?i)\\(AppData\\Local\\Temp|Windows\\Temp)\\|\\Users\\Public\\|\\\$Recycle\.Bin\\|\\Downloads\\|\\Descargas\\') { return 'Se ejecuta desde temporales, Publico, Descargas o la papelera' }
+    if ($c -match '(?i)\\(AppData\\Roaming|AppData\\Local|ProgramData)\\[^\\]+\.(exe|dll|bat|cmd|vbs|js|scr|ps1)\b') { return 'Programa suelto en AppData o ProgramData (los programas normales usan su propia carpeta)' }
+    if ($c -match '(?i)\.(scr|pif)\b|\.(pdf|docx?|jpg|png|txt)\.exe\b') { return 'Extension enganosa (.scr, .pif o doble extension)' }
+    return ''
+}
+
+# Ruta del ejecutable dentro de un comando ("C:\x y\a.exe" -p  o  C:\x\a.exe /s)
+function Get-CommandExe([string]$cmd) {
+    $c = [Environment]::ExpandEnvironmentVariables(([string]$cmd).Trim())
+    if ($c -match '^"([^"]+)"') { return $matches[1] }
+    if ($c -match '^(.+?\.(exe|dll|bat|cmd|vbs|js|scr|com))\b') { return $matches[1] }
+    return ($c -split '\s+')[0]
+}
+
+# Extension con acceso a todas las paginas y a algo que permite desviar la navegacion o salir del navegador.
+# webRequest (solo mirar) y declarativeNetRequest no cuentan: los usan todos los bloqueadores de anuncios.
+function Get-ExtensionRisk([string]$manifest) {
+    $m = [string]$manifest
+    $all = ($m -match '"(<all_urls>|\*://\*/\*|https?://\*/\*)"')
+    $p = @()
+    foreach ($k in @('webRequestBlocking', 'proxy', 'management', 'nativeMessaging', 'debugger')) { if ($m -match ('"' + $k + '"')) { $p += $k } }
+    if ($all -and $p.Count -gt 0) { return ('Puede leer y cambiar todas las paginas (' + ($p -join ', ') + ')') }
+    return ''
+}
+
+function Get-ExtensionName([string]$dir, [string]$manifest) {
+    $n = ''; if ($manifest -match '"name"\s*:\s*"([^"]*)"') { $n = $matches[1] }
+    if ($n -match '^__MSG_(.+)__$') {
+        $key = $matches[1]; $loc = 'en'; if ($manifest -match '"default_locale"\s*:\s*"([^"]+)"') { $loc = $matches[1] }
+        foreach ($l in @('es', $loc, 'en')) {
+            $f = Join-Path $dir ('_locales\' + $l + '\messages.json')
+            if (Test-Path -LiteralPath $f) {
+                $t = [IO.File]::ReadAllText($f)
+                if ($t -match ('(?is)"' + [regex]::Escape($key) + '"\s*:\s*\{[^}]*?"message"\s*:\s*"([^"]*)"')) { return $matches[1] }
+            }
+        }
+    }
+    return $n
+}
+
+function Remove-RegTracked([string]$path, [string]$name) { Save-RegOriginal $path $name; Remove-ItemProperty -Path $path -Name $name -ErrorAction Stop }
+
+function Get-MalwareFindings {
+    $out = @(); $checked = 0
+    $mk = { param($tipo, $nombre, $detalle, $razon, $grav, $accion, $dato) New-Object PSObject -Property @{ Tipo = $tipo; Nombre = $nombre; Detalle = $detalle; Razon = $razon; Gravedad = $grav; Accion = $accion; Dato = $dato } }
+    $sigCache = @{}
+    $unsigned = {
+        param($cmd)
+        $exe = Get-CommandExe $cmd
+        if (-not $exe -or $exe -match '(?i)^[a-z]:\\(Windows|Program Files( \(x86\))?)\\' -or -not (Test-Path -LiteralPath $exe)) { return $false }
+        if (-not $sigCache.ContainsKey($exe)) { $s = 'Valid'; try { $s = [string](Get-AuthenticodeSignature -FilePath $exe -ErrorAction Stop).Status } catch {}; $sigCache[$exe] = $s }
+        return ($sigCache[$exe] -ne 'Valid')
+    }
+    $judge = {
+        param($tipo, $nombre, $cmd, $accion, $dato)
+        $r = Get-SuspiciousReason $cmd; $g = 'CRITICO'
+        if ($r -and (& $unsigned $cmd)) { $r += '; y no tiene firma digital' }
+        if (-not $r -and (& $unsigned $cmd)) { $r = 'Programa sin firma digital fuera de Windows y Archivos de programa'; $g = 'ATENCION' }
+        if ($r) { return (& $mk $tipo $nombre $cmd $r $g $accion $dato) }
+    }
+
+    Write-Host '  Revisando programas de inicio...'
+    foreach ($e in @(Get-StartupEntries | Where-Object { $_.Estado -eq 'Activo' })) { $checked++; $out += @(& $judge 'Inicio' $e.Nombre $e.Comando 'inicio' $e) }
+
+    Write-Host '  Revisando tareas programadas...'
+    $hdr = @(0..40 | ForEach-Object { 'c' + $_ })
+    foreach ($t in @(schtasks.exe /Query /FO CSV /V 2>$null | ConvertFrom-Csv -Header $hdr)) {
+        $name = [string]$t.c1; $run = [string]$t.c8
+        if (-not $name.StartsWith('\') -or $run -match '^(COM handler|Controlador COM|Multiple actions|Varias acciones)' -or [string]$t.c3 -match '(?i)disabled|deshabilitad') { continue }
+        $checked++; $out += @(& $judge 'Tarea' $name $run 'tarea' $name)
+    }
+    $global:LASTEXITCODE = 0
+    $out = @($out | Where-Object { $_ } | Group-Object { $_.Tipo + '|' + $_.Nombre } | ForEach-Object { $_.Group[0] })   # /V repite la tarea por cada accion
+
+    Write-Host '  Revisando servicios...'
+    foreach ($s in @(Get-WmiObject Win32_Service -ErrorAction SilentlyContinue | Where-Object { $_.StartMode -ne 'Disabled' -and $_.PathName })) {
+        $checked++; $out += @(& $judge 'Servicio' ($s.DisplayName + ' (' + $s.Name + ')') ([string]$s.PathName) 'servicio' $s.Name)
+    }
+
+    Write-Host '  Revisando extensiones y politicas de Chrome, Edge y Brave...'
+    $domain = $false; try { $domain = [bool](Get-WmiObject Win32_ComputerSystem).PartOfDomain } catch {}
+    foreach ($b in @(@('Chrome', 'Google\Chrome'), @('Edge', 'Microsoft\Edge'), @('Brave', 'BraveSoftware\Brave'))) {
+        foreach ($root in @('HKLM:\SOFTWARE\Policies\', 'HKCU:\SOFTWARE\Policies\')) {
+            $k = $root + $b[1]
+            if (-not (Test-Path $k)) { continue }
+            $p = Get-ItemProperty -Path $k -ErrorAction SilentlyContinue
+            foreach ($v in @('HomepageLocation', 'NewTabPageLocation', 'DefaultSearchProviderSearchURL', 'DefaultSearchProviderName')) {
+                if ($p.$v) { $checked++; $out += (& $mk 'Navegador' ($b[0] + ': ' + $v) ([string]$p.$v) 'Una politica obliga esta pagina o buscador (asi trabaja el adware)' 'CRITICO' 'politica' @($k, $v)) }
+            }
+            foreach ($sub in @('ExtensionInstallForcelist', 'RestoreOnStartupURLs')) {
+                $sk = Join-Path $k $sub
+                if (-not (Test-Path $sk)) { continue }
+                $kk = Get-Item -Path $sk
+                foreach ($vn in @($kk.GetValueNames())) {
+                    $checked++
+                    $why = 'Extension instalada a la fuerza por una politica: el usuario no la puede quitar'
+                    if ($sub -eq 'RestoreOnStartupURLs') { $why = 'Una politica abre esta pagina al iniciar el navegador' }
+                    $out += (& $mk 'Navegador' ($b[0] + ': ' + $sub) ([string]$kk.GetValue($vn)) $why 'CRITICO' 'politica' @($sk, $vn))
+                }
+            }
+        }
+        foreach ($ud in @(Resolve-Path -Path ("$env:SystemDrive\Users\*\AppData\Local\" + $b[1] + '*\User Data\*\Extensions') -ErrorAction SilentlyContinue)) {
+            $prof = Split-Path (Split-Path $ud.ProviderPath -Parent) -Leaf
+            $user = (($ud.ProviderPath -split '\\')[2])
+            foreach ($ext in @(Get-ChildItem -LiteralPath $ud.ProviderPath -Directory -ErrorAction SilentlyContinue)) {
+                $ver = @(Get-ChildItem -LiteralPath $ext.FullName -Directory -ErrorAction SilentlyContinue | Sort-Object LastWriteTime -Descending)[0]
+                if (-not $ver) { continue }
+                $mf = Join-Path $ver.FullName 'manifest.json'
+                if (-not (Test-Path -LiteralPath $mf)) { continue }
+                $txt = [IO.File]::ReadAllText($mf); $checked++
+                $risk = Get-ExtensionRisk $txt
+                if ($risk) { $out += (& $mk 'Extension' ($b[0] + ' (' + $user + ', ' + $prof + '): ' + (Get-ExtensionName $ver.FullName $txt)) ('id ' + $ext.Name) ($risk + '. Si no la instalaste tu, quitala') 'ATENCION' 'extension' $b[0]) }
+            }
+        }
+    }
+    if ($domain) { foreach ($f in @($out | Where-Object { $_.Accion -eq 'politica' })) { $f.Gravedad = 'ATENCION'; $f.Razon += ' (el equipo es de una empresa: puede ser del area de sistemas)' } }
+    return (New-Object PSObject -Property @{ Hallazgos = @($out | Where-Object { $_ }); Revisados = $checked })
+}
+
+function T-MalwareHunt {
+    Write-Section 'Buscar malware escondido'
+    Write-Host '  Revisa donde se esconden los virus y el adware para arrancar solos: inicio, tareas, servicios y navegador.' -ForegroundColor DarkGray
+    Write-Host '  No borra nada: lo que elijas se DESACTIVA con respaldo (la opcion 21 lo vuelve a activar).' -ForegroundColor DarkGray
+    $r = Get-MalwareFindings
+    $all = @($r.Hallazgos | Sort-Object @{ Expression = { if ($_.Gravedad -eq 'CRITICO') { 0 } else { 1 } } }, Tipo)
+    Write-Host ''
+    Write-Log ('Malware escondido: ' + $r.Revisados + ' revisados, ' + $all.Count + ' sospechosos')
+    if ($all.Count -eq 0) {
+        Write-Host ('  Se revisaron ' + $r.Revisados + ' elementos: no se encontro nada sospechoso.') -ForegroundColor Green
+        return
+    }
+    Write-Host ('  Se revisaron ' + $r.Revisados + ' elementos. Sospechosos: ' + $all.Count) -ForegroundColor Yellow
+    for ($i = 0; $i -lt $all.Count; $i++) {
+        $f = $all[$i]; $col = 'Yellow'; if ($f.Gravedad -eq 'CRITICO') { $col = 'Red' }
+        Write-Host ''
+        Write-Host ('  {0,3}. [{1}] {2}' -f ($i + 1), $f.Tipo, $f.Nombre) -ForegroundColor $col
+        Write-Host ('       ' + $f.Razon) -ForegroundColor White
+        $d = [string]$f.Detalle; if ($d.Length -gt 160) { $d = $d.Substring(0, 160) + '...' }
+        Write-Host ('       ' + $d) -ForegroundColor DarkGray
+        Write-Log ('[SOSPECHOSO] ' + $f.Tipo + ' | ' + $f.Nombre + ' | ' + $f.Razon + ' | ' + $f.Detalle)
+    }
+    Write-Host ''
+    Write-Host '  Si reconoces algo (un programa tuyo, un antivirus, un driver), NO lo desactives.' -ForegroundColor DarkGray
+    $idx = @(Get-Selection (Read-Host '  Numeros a desactivar (ej: 1,3), ENTER = ninguno') $all.Count '#')
+    $exts = @()
+    foreach ($k in $idx) {
+        $f = $all[$k]
+        switch ($f.Accion) {
+            'inicio'    { $e = $f.Dato; Step ('Desactivar inicio: ' + $e.Nombre) { Set-StartupApproved $e $false } }
+            'tarea'     { Disable-TaskTracked $f.Dato }
+            'servicio'  { Disable-ServiceTracked $f.Dato }
+            'politica'  { $d = $f.Dato; Step ('Quitar politica del navegador: ' + $f.Nombre) { Remove-RegTracked $d[0] $d[1] } }
+            'extension' { $exts += $f.Dato }
+        }
+    }
+    foreach ($b in @($exts | Select-Object -Unique)) {
+        Write-Host ('  Las extensiones se quitan desde el propio navegador. Se abre la pagina de extensiones de ' + $b + ': pulsa "Quitar".') -ForegroundColor Cyan
+        $exe = @{ Chrome = 'chrome.exe'; Edge = 'msedge.exe'; Brave = 'brave.exe' }[$b]; $url = @{ Chrome = 'chrome://extensions'; Edge = 'edge://extensions'; Brave = 'brave://extensions' }[$b]
+        if (-not $global:DryRun) { try { Start-Process $exe $url -ErrorAction Stop } catch { Write-Host ('  Abre ' + $b + ' y escribe ' + $url + ' en la barra de direcciones.') -ForegroundColor Yellow } }
+    }
+    Write-Host ''
+    Write-Host '  Despues haz un analisis completo de virus (opcion 40) y reinicia el equipo.' -ForegroundColor Cyan
+    Write-Host '  Si algo deja de funcionar, la opcion 21 vuelve a activar lo desactivado (los programas de inicio, con la opcion 16).' -ForegroundColor DarkGray
 }
 
 function T-SecurityAudit {
@@ -8178,7 +8362,7 @@ function Show-GuiMenu {
     $script:GuiSecSel = ''
 
     $form = New-Object System.Windows.Forms.Form
-    $form.Text = ('MG Toolkit v{0}' -f $global:AppVer)
+    $form.Text = ('MG Toolkit v{0}  -  por {1}' -f $global:AppVer, $global:AppAuthor)
     $form.Size = New-Object System.Drawing.Size(1040, 700)
     $form.MinimumSize = New-Object System.Drawing.Size(900, 560)
     $form.StartPosition = 'CenterScreen'
@@ -8383,7 +8567,8 @@ function Get-MenuSecciones {
         (New-MI '46' 'Escritorio remoto (on / off)'),
         (New-MI '47' 'Contrasenas guardadas de Windows'),
         (New-MI '48' 'Historial de memorias USB'),
-        (New-MI '49' 'Seguridad avanzada (puertos, SMBv1, cuentas)')))
+        (New-MI '49' 'Seguridad avanzada (puertos, SMBv1, cuentas)'),
+        (New-MI '93' 'Buscar malware escondido (inicio, tareas, navegador)')))
     [void]$S.Add(@((New-MH 'INFORMACION'),
         (New-MI '50' 'Ficha tecnica completa del equipo'),
         (New-MI '51' 'Salud del disco (SMART)'),
@@ -8568,6 +8753,7 @@ while ($true) {
             '83' { Invoke-Task 'Migrar a otro equipo' { T-Migrate } -Simple }
             '84' { Invoke-Task 'Hoja de servicio' { T-ServiceSheet } -Simple }
             '49' { Invoke-Task 'Seguridad avanzada' { T-SecurityAudit } -Simple }
+            '93' { Invoke-Task 'Buscar malware escondido' { T-MalwareHunt } -Simple }
             '22' { Invoke-Task 'Pruebas de rendimiento' { T-Benchmark } -Simple }
             '62' { Invoke-Task 'Historial de analisis' { T-History } -Simple }
             '63' { Invoke-Task 'Informes de energia' { T-EnergyReports } -Simple }

@@ -128,6 +128,7 @@ Cuando el programa pregunta, responde:
 - **43** Respaldar o restaurar drivers
 - **44** Cuentas de usuario: quién es administrador, cuentas activas y último inicio. Ofrece desactivar la cuenta de invitado
 - **49** Seguridad avanzada: cifrado BitLocker, SMBv1 (el protocolo de WannaCry), Escritorio remoto sin autenticación a nivel de red, administradores, cuenta Administrador integrada, cuentas sin contraseña obligatoria y puertos abiertos con el programa que los abre. Ofrece corregir lo que se puede
+- **93** Buscar malware escondido: revisa programas de inicio, tareas programadas, servicios y las extensiones de Chrome, Edge y Brave de todos los usuarios. Marca lo que usa trucos de virus (PowerShell oculto, scripts VBS o JS, programas en temporales, Descargas o sueltos en AppData, doble extensión, sin firma digital), las extensiones que pueden desviar la navegación (proxy, administrar otras extensiones, comunicarse con programas del equipo) y las políticas que imponen página de inicio, buscador o extensiones (así trabaja el adware). No borra nada: lo que elijas se **desactiva** y se recupera con la opción **21** (los programas de inicio, con la **16**). Las extensiones se quitan desde el navegador, que se abre en su página de extensiones. Después conviene un análisis completo de virus (**40**)
 
 **Reparación**
 - **64** Reparar archivos de Windows (DISM + SFC)
