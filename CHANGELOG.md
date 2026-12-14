@@ -43,4 +43,16 @@
 
 ## 1.3
 
-- Versión anterior. Sin etiqueta de release.
+Números de opción de esa versión (antes de la renumeración de la 2.0.0).
+
+- Ficha técnica completa (34): placa, BIOS, TPM, procesador, cada módulo de RAM, discos con salud y desgaste, gráficas, pantallas, red, batería y periféricos. Exporta a HTML, JSON y una tabla de Excel.
+- Privacidad (15): telemetría, anuncios, apps que se instalan solas, Bing en el menú Inicio, Copilot y Recall, widgets, grabación de juegos y Edge en segundo plano. Guarda cada valor original; la opción 17 lo deshace.
+- Seguridad avanzada (85): BitLocker, SMBv1, Escritorio remoto sin NLA, administradores, cuentas sin contraseña y puertos abiertos.
+- Pruebas de rendimiento (86), historial de análisis (87) e informes de energía (88).
+- Informe nuevo: navegación lateral, medidor por área, gráfica del índice de confiabilidad, filtros, buscador, modo oscuro y botón para PDF.
+- La consulta de la licencia de Windows pasó de unos 50 segundos a 2.
+
+## 1.2 y anteriores
+
+- 1.2: Dejar al 100%, 20 herramientas nuevas, menú que vuelve siempre al principal y Ctrl+C que cancela solo la tarea.
+- 1.0 y 1.1: primeras versiones (limpieza, velocidad, reparación, informe con puntuación).
