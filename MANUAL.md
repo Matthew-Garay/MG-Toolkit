@@ -76,13 +76,13 @@ Cuando el programa pregunta, responde:
 
 **Hacer todo (terminan con un informe)**
 - **1** **Dejar al 100%**: revisa, hace el mantenimiento completo, arregla cada pendiente, **reinicia solo y continúa al iniciar sesión** hasta que no quede nada que el software pueda arreglar (máximo 5 rondas). Después de cada reinicio hay 15 segundos para cancelar con la tecla `C`. Si se interrumpe, la opción 100 lo retoma donde se quedó. Incluye limpieza de navegadores y papelera, cierre de procesos innecesarios, los ajustes de velocidad de la opción 89 que no necesitan preguntar y el reinicio de servicios trabados
-- **92** **Acelerar inteligente**: revisa qué frena al equipo, propone un perfil (PC vieja, laptop o moderna) que puedes cambiar, aplica solo lo útil para ese perfil y muestra el antes y el después. Lo de hardware (SSD, RAM, pasta térmica, XMP en la BIOS) queda como recomendación. Puede reiniciar y medir el encendido solo. Todo se deshace con la opción **21**
+- **92** **Acelerar inteligente**: revisa qué frena al equipo, propone un perfil (PC vieja, laptop o moderna) que puedes cambiar, aplica solo lo útil para ese perfil y muestra el antes y el después. Lo de hardware (SSD, RAM, pasta térmica, XMP en la BIOS) queda como recomendación. Puede reiniciar y medir el encendido solo. Todo se deshace con la opción **21**. Si hay **dos antivirus activos**, ofrece desinstalar el que no es de Microsoft (Defender se activa solo) y, si quedan restos, indica la herramienta oficial de limpieza del fabricante
 - Las opciones **1**, **3** y **92** abren una **ventana de progreso** con cada paso en vivo; el botón **Cancelar** equivale a Ctrl+C. Las preguntas se siguen respondiendo en la consola
 - **2** Todo preguntando paso a paso · **3** Todo automático · **4** Solo revisar (no cambia nada)
 - Todos muestran una barra de progreso ("Paso 3 de 12") y terminan con un panel de **antes y después** en colores
 
 **Limpieza**
-- **5** Temporales y basura (solo archivos de más de 1 día)
+- **5** Temporales y basura (solo archivos de más de 1 día), más el **Liberador de espacio de Windows** en automático: restos de actualizaciones, instaladores, registros y Optimización de entrega. No toca los archivos de "Restablecer este PC" ni los drivers anteriores. `Windows.old` solo se borra si respondes que sí. También lo usan las opciones 1 y 3
 - **6** Caché de navegadores (no borra contraseñas ni favoritos)
 - **7** Vaciar la papelera
 - **8** Hibernación (libera varios GB)

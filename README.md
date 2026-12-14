@@ -23,6 +23,12 @@ Usa solo herramientas que ya trae Windows (DISM, SFC, CHKDSK, Microsoft Defender
 
 Desde la v1.1 el menú se muestra en **3 columnas** (en ventanas angostas pasa a 2 o 1), **todo vuelve al menú principal** al terminar, **Ctrl+C cancela solo la tarea** en curso y un error inesperado **ya no cierra el programa**.
 
+## Novedades de la v2.2
+
+- **Quitar el antivirus que sobra (opción 92):** con dos antivirus activos el equipo revisa cada archivo dos veces; ahora se ofrece desinstalar el que no es de Microsoft.
+- **Limpieza más profunda (opciones 5, 1 y 3):** el Liberador de espacio de Windows en automático borra restos de actualizaciones e instaladores que la limpieza normal no alcanzaba.
+- **Diagnóstico más rápido:** Windows Update busca en segundo plano mientras se revisa todo lo demás (unos 14 segundos menos por diagnóstico).
+
 ## Novedades de la v2.1
 
 - **Buscar malware escondido (opción 93):** revisa programas de inicio, tareas programadas, servicios y extensiones de Chrome, Edge y Brave, y las políticas con las que el adware secuestra el navegador. Muestra solo lo sospechoso, con el motivo, y desactiva lo que elijas (se deshace con la opción 21).

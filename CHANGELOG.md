@@ -1,5 +1,11 @@
 # Changelog
 
+## 2.2.0
+
+- Opción 92: con dos antivirus activos ofrece desinstalar el que no es de Microsoft (usa la opción 29 filtrada por fabricante) y nombra la herramienta oficial de limpieza si quedan restos. Nunca toca Microsoft Defender.
+- Nueva limpieza profunda con el Liberador de espacio de Windows (cleanmgr /sagerun) en las opciones 5, 1 y 3 y al liberar espacio; Windows.old solo con confirmación.
+- Diagnóstico: la búsqueda de Windows Update corre en segundo plano (hilo STA, igual de rápida que la normal) mientras se revisa lo demás; unos 14 s menos.
+
 ## 2.1.0
 
 - Nueva opción 93 "Buscar malware escondido": inicio, tareas programadas, servicios, extensiones y políticas de Chrome, Edge y Brave. Desactiva lo elegido con respaldo (opción 21).

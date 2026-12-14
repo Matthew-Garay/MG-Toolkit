@@ -146,3 +146,19 @@ Test-Case 'Disco lleno agrega liberar espacio tras telemetria' {
     $a = Get-PA 'Moderno' @{} @('ssdfull'); Assert-Equal 'space' $a[[array]::IndexOf($a, 'telemetry') + 1]
     Assert-Equal 'power' $a[0]; Assert-Equal 'defrag' $a[-1]
 }
+
+# ---------- Antivirus sobrante ----------
+Test-Case 'Con dos antivirus se ofrece quitar el sobrante, despues de las tareas' {
+    $a = Get-PA 'Laptop' @{} @('tasks', 'av2'); Assert-Equal 'antivirus' $a[[array]::IndexOf($a, 'tasks') + 1] ($a -join ',')
+    Assert-True (-not ((Get-PA 'Laptop' @{} @()) -contains 'antivirus')) 'sin av2'
+}
+Import-MGFunctions @('Remove-ExtraAntivirus')
+Test-Case 'Nunca intenta desinstalar Microsoft Defender' {
+    $global:Quitados = @()
+    function global:Confirm-Action { return $true }
+    function global:T-Uninstall([string]$q) { $global:Quitados += $q }
+    Remove-ExtraAntivirus @{ AvNames = 'Windows Defender, McAfee LiveSafe' } 6>$null
+    Assert-Equal 'McAfee' ($global:Quitados -join ',')
+    $global:Quitados = @(); Remove-ExtraAntivirus @{ AvNames = 'Windows Defender' } 6>$null
+    Assert-Equal 0 $global:Quitados.Count
+}

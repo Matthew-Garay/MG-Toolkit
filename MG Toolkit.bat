@@ -32,7 +32,7 @@ $ErrorActionPreference = 'Continue'
 $ProgressPreference    = 'SilentlyContinue'
 $global:AppName   = 'MG Toolkit - Herramientas de Limpieza y Optimizacion de Windows'
 $global:AppAuthor = 'Matthew Garay'
-$global:AppVer    = '2.1.0'
+$global:AppVer    = '2.2.0'
 try { $Host.UI.RawUI.WindowTitle = $global:AppName + ' v' + $global:AppVer + ' - por ' + $global:AppAuthor } catch {}
 
 # ---------- Verificacion de privilegios de administrador ----------
@@ -615,6 +615,30 @@ function M1-EventLogs {
     $logs = @('Application', 'System', 'Setup')
     if (Confirm-Action 'Vaciar tambien el registro de SEGURIDAD? (borra el historial de auditoria)' $false $true) { $logs += 'Security' }
     foreach ($l in $logs) { Step ('Vaciar registro de eventos: ' + $l) { wevtutil cl $l } }
+}
+
+# Liberador de espacio de Windows en automatico: restos de actualizaciones, instaladores y registros que la limpieza
+# normal no alcanza. No toca los archivos de "Restablecer este PC" ni los drivers anteriores.
+function M1-DeepClean {
+    $exe = Join-Path $env:SystemRoot 'System32\cleanmgr.exe'
+    if (-not (Test-Path -LiteralPath $exe)) { Show-NotSupported 'El Liberador de espacio de Windows'; return }
+    $vc = 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Explorer\VolumeCaches'
+    $items = @('Update Cleanup', 'Temporary Setup Files', 'Windows Upgrade Log Files', 'Setup Log Files', 'Delivery Optimization Files',
+        'Windows Error Reporting Files', 'Windows Error Reporting Archive Files', 'Windows Error Reporting Queue Files',
+        'Windows Error Reporting System Archive Files', 'Windows Error Reporting System Queue Files', 'Old ChkDsk Files',
+        'System error memory dump files', 'System error minidump files', 'Upgrade Discarded Files', 'Temporary Files',
+        'Downloaded Program Files', 'Internet Cache Files')
+    if (Test-Path -LiteralPath "$env:SystemDrive\Windows.old") {
+        Write-Host '  Hay una instalacion anterior de Windows (Windows.old): sirve para volver a la version anterior.' -ForegroundColor Yellow
+        if (Confirm-Action 'Borrar tambien Windows.old? (ya no se podra volver a la version anterior)' $false $true) { $items += 'Previous Installations' }
+    }
+    Step 'Preparar el Liberador de espacio de Windows' { foreach ($i in $items) { if (Test-Path -Path (Join-Path $vc $i)) { Set-Reg (Join-Path $vc $i) 'StateFlags0042' 2 } } }
+    $f0 = Get-FreeBytes
+    Invoke-Live 'Liberador de espacio de Windows (puede tardar varios minutos)' $exe '/sagerun:42'
+    if (-not $global:DryRun) {
+        $d = [double](Get-FreeBytes) - $f0
+        if ($d -gt 0) { $global:Freed += [int64]$d; Write-Host ('  -> Liberador de espacio de Windows: ' + (Format-Size $d) + ' liberados') }
+    }
 }
 
 function M1-Installers {
@@ -1417,6 +1441,7 @@ function Get-ProfileActions([string]$perfil, [hashtable]$facts, [object[]]$halla
     if ($hddOld -and [double]$facts.RamGB -le 4) { $a += 'sysmain' }
     if ($hddOld -and -not $facts.HasOutlook) { $a += 'wsearch' }
     if ($ids -contains 'tasks') { $a += 'tasks' }
+    if ($ids -contains 'av2') { $a += 'antivirus' }
     if ($ids -contains 'vbs' -and $perfil -ne 'Moderno') { $a += 'vbs' }
     if ([int]$facts.StartupCount -gt 0) { $a += 'startup' }
     return ($a + @('pagefile', 'defrag'))
@@ -1428,10 +1453,11 @@ function Invoke-SpeedAction([string]$id, [hashtable]$facts) {
         'visual'    { M4-Visual }
         'visual?'   { if (Confirm-Action 'Quitar efectos visuales (animaciones y transparencias)? En una laptop se nota poco' $false) { M4-Visual } }
         'telemetry' { M4-Telemetry }
-        'space'     { M1-Recycle; M1-WUCache; M3-Components }
+        'space'     { M1-Recycle; M1-WUCache; M3-Components; M1-DeepClean }
         'sysmain'   { Set-SysMainManual }
         'wsearch'   { Set-WSearchDelayed }
         'tasks'     { Disable-UpdaterTasks $facts.UpdaterTasks }
+        'antivirus' { Remove-ExtraAntivirus $facts }
         'vbs'       { Disable-MemoryIntegrity }
         'startup'   { M4-Startup }
         'pagefile'  { M2-Pagefile }
@@ -1441,12 +1467,26 @@ function Invoke-SpeedAction([string]$id, [hashtable]$facts) {
 
 # Opcion 1: los ajustes de "Acelerar inteligente" que no necesitan preguntar
 # (sin el administrador de inicio, que es interactivo, ni VBS ni efectos en laptop, que siempre preguntan)
+# Dos antivirus activos revisan cada archivo dos veces. Se desinstala el que no es de Microsoft (Defender se activa solo).
+function Remove-ExtraAntivirus([hashtable]$facts) {
+    $extra = @(([string]$facts.AvNames) -split ',\s*' | Where-Object { $_ -and $_ -notmatch '(?i)Defender|Microsoft' })
+    if ($extra.Count -eq 0) { return }
+    Write-Host '  Hay mas de un antivirus activo. Con uno basta: al quitar el que sobra, Microsoft Defender se activa solo.' -ForegroundColor Yellow
+    $tools = @{ McAfee = 'MCPR (McAfee Consumer Product Removal)'; Norton = 'Norton Remove and Reinstall'; Avast = 'Avast Clear'; AVG = 'AVG Clear'; ESET = 'ESET Uninstaller'; Kaspersky = 'Kavremover' }
+    foreach ($n in $extra) {
+        $vendor = ($n -split '\s+')[0]
+        if (-not (Confirm-Action ('Desinstalar ' + $n + '?') $false $true)) { continue }
+        T-Uninstall $vendor
+        if ($tools.ContainsKey($vendor)) { Write-Host ('  Si quedan restos o no se deja desinstalar, usa la herramienta oficial "' + $tools[$vendor] + '" de su pagina.') -ForegroundColor DarkGray }
+    }
+}
+
 function Invoke-SpeedAuto {
     $facts = Get-SpeedFacts -Quick
     $p = Get-SpeedProfile $facts
     Write-Host ('  Perfil: ' + $p.Perfil + '  (' + $p.Motivo + ')') -ForegroundColor Cyan
     Write-Log ('Perfil de velocidad: ' + $p.Perfil + ' - ' + $p.Motivo)
-    foreach ($id in @(Get-ProfileActions $p.Perfil $facts @(Get-Bottlenecks $facts) | Where-Object { @('startup', 'vbs', 'visual?') -notcontains $_ })) {
+    foreach ($id in @(Get-ProfileActions $p.Perfil $facts @(Get-Bottlenecks $facts) | Where-Object { @('startup', 'vbs', 'visual?', 'antivirus') -notcontains $_ })) {
         if (Test-Cancel) { break }
         Invoke-SpeedAction $id $facts
     }
@@ -1488,7 +1528,7 @@ function Invoke-SmartSpeed([switch]$Resume) {
     Write-Host ('  Perfil: ' + $p.Perfil + '  (' + $p.Motivo + ')') -ForegroundColor Cyan
     $sel = (Read-Host '  ENTER = usar este perfil   |   1 = PC vieja   2 = Laptop   3 = Moderno').Trim()
     if ($sel -eq '1') { $p.Perfil = 'Vieja' } elseif ($sel -eq '2') { $p.Perfil = 'Laptop' } elseif ($sel -eq '3') { $p.Perfil = 'Moderno' }
-    if ($fix.Count -eq 0 -and $p.Perfil -eq 'Moderno') {
+    if ($fix.Count -eq 0 -and $p.Perfil -eq 'Moderno' -and -not (@($hall | Where-Object { $_.Id -eq 'av2' }).Count)) {
         Write-Host '  No se encontro nada que frene este equipo. Los ajustes de rendimiento no le darian una mejora real.' -ForegroundColor Green
         return
     }
@@ -1880,9 +1920,30 @@ function Get-BatteryHealth {
     return $null
 }
 
+# La busqueda de Windows Update tarda 20 a 60 s: corre en segundo plano mientras se revisa todo lo demas
+function Start-PendingUpdatesSearch {
+    try {
+        # STA como el hilo principal: en MTA la busqueda de Windows Update tarda el doble
+        $rs = [System.Management.Automation.Runspaces.RunspaceFactory]::CreateRunspace()
+        $rs.ApartmentState = 'STA'; $rs.ThreadOptions = 'ReuseThread'; $rs.Open()
+        $ps = [System.Management.Automation.PowerShell]::Create(); $ps.Runspace = $rs
+        [void]$ps.AddScript("`$ErrorActionPreference = 'Stop'; `$global:UpgradeCat = '" + $global:UpgradeCat + "'`r`nfunction Get-PendingUpdates {" + ${function:Get-PendingUpdates} + "}`r`nGet-PendingUpdates | ForEach-Object { [string]`$_.Title }")
+        return (New-Object PSObject -Property @{ P = $ps; H = $ps.BeginInvoke() })
+    } catch { return $null }
+}
+
+function Receive-PendingUpdatesSearch($job) {
+    while (-not $job.H.IsCompleted) { if (Test-Cancel) { throw 'Cancelado' }; Update-Gui; Start-Sleep -Milliseconds 200 }
+    try { return @($job.P.EndInvoke($job.H)) }
+    catch { $e = $_.Exception; while ($e.InnerException) { $e = $e.InnerException }; throw $e.Message }
+    finally { $rs = $job.P.Runspace; $job.P.Dispose(); if ($rs) { $rs.Dispose() } }
+}
+
 function Get-Diagnostics {
     $global:Checks  = New-Object System.Collections.ArrayList
     $global:Missing = New-Object System.Collections.ArrayList
+    $wu = $null
+    if (-not $global:Results.ContainsKey('WU_Restantes') -and -not $global:Results.ContainsKey('WU_Error')) { $wu = Start-PendingUpdatesSearch }
     if (-not $global:Results.ContainsKey('Ev_Done')) { Get-EventSummary }
     Write-Host '  Revisando Windows, seguridad, hardware, drivers y programas...'
     $os = Get-CimInstance Win32_OperatingSystem
@@ -1925,8 +1986,11 @@ function Get-Diagnostics {
     $wu = Get-Service -Name wuauserv -ErrorAction SilentlyContinue
     if ($wu -and (Get-SvcStartMode 'wuauserv') -eq 'Disabled') { Add-Check 'Windows' 'Servicio Windows Update' 'CRITICO' 'Deshabilitado' 'Volver a habilitarlo: sin el, Windows no recibe parches de seguridad.' }
     if (-not $global:Results.ContainsKey('WU_Restantes') -and -not $global:Results.ContainsKey('WU_Error')) {
-        Write-Host '  Consultando actualizaciones pendientes (puede tardar)...'
-        try { $global:Results['WU_Restantes'] = @(Get-PendingUpdates | ForEach-Object { $_.Title }) }
+        Write-Host '  Esperando la busqueda de Windows Update (empezo al inicio, en paralelo)...'
+        try {
+            if ($wu) { $global:Results['WU_Restantes'] = @(Receive-PendingUpdatesSearch $wu) }
+            else { $global:Results['WU_Restantes'] = @(Get-PendingUpdates | ForEach-Object { $_.Title }) }
+        }
         catch { $global:Results['WU_Error'] = $_.Exception.Message }
     }
     if ($global:Results.ContainsKey('WU_Error')) {
@@ -2254,6 +2318,7 @@ function Preset-Auto {
             @{ F = 'Respaldo';        N = 'Crear punto de restauracion';                        A = { X-Restore } },
             @{ F = 'Seguridad';       N = 'Analisis rapido de virus con Defender';              A = { T-DefenderQuick } },
             @{ F = 'Limpieza';        N = 'Temporales, cache de Windows Update y volcados';     A = { M1-UserTemp; M1-WinTemp; M1-WUCache; M1-Dumps } },
+            @{ F = 'Limpieza';        N = 'Liberador de espacio de Windows (restos de actualizaciones)'; A = { M1-DeepClean } },
             @{ F = 'Limpieza';        N = 'Cache de la Tienda, navegadores e iconos';           A = { M1-Store; M1-Browsers; M1-Thumbs } },
             @{ F = 'Limpieza';        N = 'Papelera y cache DNS';                               A = { M1-Recycle; M1-DNS } },
             @{ F = 'Memoria RAM';     N = 'Cerrar procesos innecesarios y limpiar el portapapeles'; A = { M2-KillBloat; M2-Clipboard } },
@@ -4977,10 +5042,10 @@ function T-TempProfile {
 # ---------- 79: desinstalar programas ----------
 function Test-ProgramInstalled([string]$name) { return (@(Get-InstalledPrograms | Where-Object { $_.Programa -eq $name }).Count -gt 0) }
 
-function T-Uninstall {
+function T-Uninstall([string]$q = '') {
     Write-Section 'Desinstalar programas'
     $all = @(Get-InstalledPrograms | Where-Object { $_.Desinstalar })
-    $q = (Read-Host '  Escribe parte del nombre para buscar (ENTER = ver todos)').Trim()
+    if (-not $q) { $q = (Read-Host '  Escribe parte del nombre para buscar (ENTER = ver todos)').Trim() }
     $list = @($all | Where-Object { -not $q -or $_.Programa.IndexOf($q, [StringComparison]::OrdinalIgnoreCase) -ge 0 })
     if ($list.Count -eq 0) { Write-Host '  No se encontro ningun programa con ese nombre.' -ForegroundColor Yellow; return }
     for ($i = 0; $i -lt $list.Count; $i++) {
@@ -5565,6 +5630,7 @@ function Get-Fix100BaseSteps {
     return @(
         @{ F = 'Respaldo';        N = 'Crear punto de restauracion';                          A = { X-Restore } },
         @{ F = 'Limpieza';        N = 'Temporales, cache de Windows Update, volcados y DNS';  A = { M1-UserTemp; M1-WinTemp; M1-WUCache; M1-Dumps; M1-DNS } },
+        @{ F = 'Limpieza';        N = 'Liberador de espacio de Windows (restos de actualizaciones)'; A = { M1-DeepClean } },
         @{ F = 'Limpieza';        N = 'Cache de la Tienda y de iconos';                       A = { M1-Store; M1-Thumbs } },
         @{ F = 'Limpieza';        N = 'Cache de navegadores y papelera';                      A = { M1-Browsers; M1-Recycle } },
         @{ F = 'Memoria RAM';     N = 'Cerrar procesos innecesarios';                         A = { M2-KillBloat; M2-Clipboard } },
@@ -5599,7 +5665,7 @@ function Get-Fix100Actions([array]$todo) {
         elseif ($e -eq 'Cuenta de invitado') { & $add 'guest' 'Seguridad' 'Desactivar la cuenta de invitado' { Step 'Desactivar la cuenta de invitado' { foreach ($w in @(Get-WmiObject Win32_UserAccount -Filter 'LocalAccount=True' | Where-Object { ([string]$_.SID).EndsWith('-501') })) { $w.Disabled = $true; [void]$w.Put() } } } $false }
         elseif ($e -eq 'Escritorio remoto sin NLA') { & $add 'nla' 'Seguridad' 'Exigir autenticacion a nivel de red en Escritorio remoto' { Step 'Exigir autenticacion a nivel de red' { Set-Reg 'HKLM:\SYSTEM\CurrentControlSet\Control\Terminal Server\WinStations\RDP-Tcp' 'UserAuthentication' 1 } } $false }
         elseif ($e -eq 'BitLocker suspendido') { & $add 'blresume' 'Seguridad' 'Reanudar la proteccion de BitLocker' { Step ('Reanudar BitLocker en ' + $env:SystemDrive) { manage-bde.exe -protectors -enable $env:SystemDrive } } $false }
-        elseif ($e -like 'Espacio en*') { & $add 'space' 'Limpieza' 'Liberar espacio: papelera, cache de Windows Update y componentes viejos' { M1-Recycle; M1-WUCache; M3-Components } $false }
+        elseif ($e -like 'Espacio en*') { & $add 'space' 'Limpieza' 'Liberar espacio: papelera, cache de Windows Update y componentes viejos' { M1-Recycle; M1-WUCache; M3-Components; M1-DeepClean } $false }
         elseif ($e -eq 'Drivers faltantes' -or $e -eq 'Dispositivos con error') { & $add 'drv' 'Drivers' 'Instalar drivers de Windows Update y volver a detectar el hardware' { Install-WUDriversAuto; Invoke-HardwareRescan } $true }
         elseif ($e -eq 'Imagen de Windows (DISM)' -or $e -eq 'Archivos del sistema (SFC)') { & $add 'dismsfc' 'Reparacion' 'Repetir DISM y SFC' { M3-DISM; M3-SFC } $true }
         elseif ($e -eq 'Tareas de fabricantes en segundo plano') { & $add 'tasks' 'Rendimiento' 'Desactivar tareas de telemetria del fabricante' { Disable-UpdaterTasks (Get-SpeedFacts -Quick).UpdaterTasks } $false }
@@ -8669,7 +8735,7 @@ while ($true) {
             '2'  { Invoke-Task 'Hacer todo preguntando' { Preset-Guided } }
             '3'  { Invoke-Task 'Hacer todo automatico' { Preset-Auto } -Window }
             '4'  { Invoke-Task 'Revisar el equipo e informe' { Report-Only } -Simple }
-            '5'  { Invoke-Task 'Borrar archivos temporales y basura' { M1-UserTemp; M1-WinTemp; M1-WUCache; M1-Dumps; M1-Store; M1-Thumbs; M1-DNS; M3-Components } }
+            '5'  { Invoke-Task 'Borrar archivos temporales y basura' { M1-UserTemp; M1-WinTemp; M1-WUCache; M1-Dumps; M1-Store; M1-Thumbs; M1-DNS; M3-Components; M1-DeepClean } }
             '6'  { Invoke-Task 'Borrar cache de navegadores' { M1-Browsers } }
             '7'  { Invoke-Task 'Vaciar papelera' { M1-Recycle } }
             '8'  { Invoke-Task 'Liberar espacio (hibernacion)' { M2-Hibernate } }
