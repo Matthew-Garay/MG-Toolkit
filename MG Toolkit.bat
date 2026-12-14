@@ -32,7 +32,7 @@ $ErrorActionPreference = 'Continue'
 $ProgressPreference    = 'SilentlyContinue'
 $global:AppName   = 'MG Toolkit - Herramientas de Limpieza y Optimizacion de Windows'
 $global:AppAuthor = 'Matthew Garay'
-$global:AppVer    = '2.2.0'
+$global:AppVer    = '2.3.0'
 try { $Host.UI.RawUI.WindowTitle = $global:AppName + ' v' + $global:AppVer + ' - por ' + $global:AppAuthor } catch {}
 
 # ---------- Verificacion de privilegios de administrador ----------
@@ -6845,6 +6845,79 @@ function Get-ExtensionName([string]$dir, [string]$manifest) {
 
 function Remove-RegTracked([string]$path, [string]$name) { Save-RegOriginal $path $name; Remove-ItemProperty -Path $path -Name $name -ErrorAction Stop }
 
+# Buscadores y portales grandes, y paginas internas del navegador ({google:baseURL} = buscador de fabrica)
+function Test-KnownSite([string]$url) {
+    return ([string]$url -match '(?i)^(\{|(chrome|edge|brave|about):)|^https?://([a-z0-9-]+\.)*(google\.[a-z.]+|bing\.com|msn\.com|microsoft\.com|live\.com|duckduckgo\.com|yahoo\.com|ecosia\.org|brave\.com|startpage\.com)([/:?#]|$)')
+}
+
+# Texto del objeto JSON que empieza en la llave $start (sin parser de JSON en PowerShell 2)
+function Get-JsonObjectAt([string]$text, [int]$start) {
+    $depth = 0; $inStr = $false
+    for ($i = $start; $i -lt $text.Length; $i++) {
+        $c = $text[$i]
+        if ($inStr) { if ($c -eq '\') { $i++ } elseif ($c -eq '"') { $inStr = $false }; continue }
+        if ($c -eq '"') { $inStr = $true }
+        elseif ($c -eq '{') { $depth++ }
+        elseif ($c -eq '}') { $depth--; if ($depth -eq 0) { return $text.Substring($start, $i - $start + 1) } }
+    }
+    return ''
+}
+
+# Sitios con permiso para mandar notificaciones (Preferences: content_settings.exceptions.notifications, setting 1 = permitido)
+function Get-NotificationSites([string]$prefs) {
+    $sites = @()
+    foreach ($m in [regex]::Matches($prefs, '"notifications":\{')) {
+        $obj = Get-JsonObjectAt $prefs ($m.Index + $m.Length - 1)
+        foreach ($e in [regex]::Matches($obj, '"([^"]+),\*":\{([^{}]*)\}')) {
+            if ($e.Groups[2].Value -match '"setting":1([,}]|$)') { $sites += ($e.Groups[1].Value -replace ':443$', '') }
+        }
+    }
+    return @($sites | Select-Object -Unique)
+}
+
+# Buscador, boton de inicio y paginas al abrir que apuntan a sitios desconocidos (texto de Preferences + Secure Preferences)
+function Get-BrowserHijack([string]$prefs) {
+    $out = @()
+    $add = { param($que, $url, $pag) New-Object PSObject -Property @{ Que = $que; Url = $url; Pagina = $pag } }
+    foreach ($m in [regex]::Matches($prefs, '"(mirrored_)?template_url_data":\{')) {
+        $obj = Get-JsonObjectAt $prefs ($m.Index + $m.Length - 1)
+        $u = [regex]::Match($obj, '"url":"([^"]+)"')
+        if ($u.Success -and -not (Test-KnownSite $u.Groups[1].Value)) { $out += (& $add 'Buscador' $u.Groups[1].Value 'buscador') }
+    }
+    $hp = [regex]::Match($prefs, '"homepage":"(https?://[^"]+)"')
+    if ($hp.Success -and $prefs -notmatch '"homepage_is_newtabpage":true' -and -not (Test-KnownSite $hp.Groups[1].Value)) { $out += (& $add 'Pagina de inicio' $hp.Groups[1].Value 'boton') }
+    $su = [regex]::Match($prefs, '"startup_urls":\[([^\]]*)\]')
+    if ($prefs -match '"restore_on_startup":4[,}]' -and $su.Success) {
+        foreach ($u in [regex]::Matches($su.Groups[1].Value, '"([^"]+)"')) {
+            if (-not (Test-KnownSite $u.Groups[1].Value)) { $out += (& $add 'Pagina al abrir el navegador' $u.Groups[1].Value 'inicio') }
+        }
+    }
+    return @($out | Sort-Object Que, Url -Unique)
+}
+
+# Paginas que un adware pega al acceso directo de un navegador ($null = nada raro). --app=URL es una app web y no cuenta.
+function Get-ShortcutHijack([string]$target, [string]$arguments) {
+    if ([IO.Path]::GetFileName([string]$target) -notmatch '(?i)^(chrome|msedge|brave|firefox|opera|iexplore)\.exe$') { return $null }
+    $urls = @([regex]::Matches([string]$arguments, '(?i)(?<=^|\s)"?((https?|ftp)://[^\s"]+|www\.[^\s"]+)"?') | ForEach-Object { $_.Value })
+    if ($urls.Count -eq 0) { return $null }
+    $clean = [string]$arguments
+    foreach ($u in $urls) { $clean = $clean.Replace($u, ' ') }
+    return (New-Object PSObject -Property @{ Urls = @($urls | ForEach-Object { $_.Trim('"') }); Limpio = ($clean -replace '\s+', ' ').Trim() })
+}
+
+function Repair-ShortcutTracked([string]$path, [string]$newArgs) {
+    $s = (New-Object -ComObject WScript.Shell).CreateShortcut($path)
+    Save-BackupValue ('LNK|' + $path) ([string]$s.Arguments)
+    $s.Arguments = $newArgs; $s.Save()
+}
+
+function Get-BrowserPage([string]$b, [string]$what) {
+    $page = @{ extensiones = 'extensions'; notificaciones = 'settings/content/notifications'; buscador = 'settings/search'; inicio = 'settings/onStartup'; boton = 'settings/appearance' }[$what]
+    if ($b -eq 'Edge' -and $what -match '^(inicio|boton)$') { $page = 'settings/startHomeNTP' }
+    if ($b -eq 'Brave' -and $what -eq 'inicio') { $page = 'settings/getStarted' }
+    return (@{ Chrome = 'chrome'; Edge = 'edge'; Brave = 'brave' }[$b] + '://' + $page)
+}
+
 function Get-MalwareFindings {
     $out = @(); $checked = 0
     $mk = { param($tipo, $nombre, $detalle, $razon, $grav, $accion, $dato) New-Object PSObject -Property @{ Tipo = $tipo; Nombre = $nombre; Detalle = $detalle; Razon = $razon; Gravedad = $grav; Accion = $accion; Dato = $dato } }
@@ -6914,8 +6987,34 @@ function Get-MalwareFindings {
                 if (-not (Test-Path -LiteralPath $mf)) { continue }
                 $txt = [IO.File]::ReadAllText($mf); $checked++
                 $risk = Get-ExtensionRisk $txt
-                if ($risk) { $out += (& $mk 'Extension' ($b[0] + ' (' + $user + ', ' + $prof + '): ' + (Get-ExtensionName $ver.FullName $txt)) ('id ' + $ext.Name) ($risk + '. Si no la instalaste tu, quitala') 'ATENCION' 'extension' $b[0]) }
+                if ($risk) { $out += (& $mk 'Extension' ($b[0] + ' (' + $user + ', ' + $prof + '): ' + (Get-ExtensionName $ver.FullName $txt)) ('id ' + $ext.Name) ($risk + '. Si no la instalaste tu, quitala') 'ATENCION' 'abrir' @($b[0], 'extensiones')) }
             }
+        }
+        foreach ($pf in @(Resolve-Path -Path ("$env:SystemDrive\Users\*\AppData\Local\" + $b[1] + '*\User Data\*\Preferences') -ErrorAction SilentlyContinue)) {
+            $dir = Split-Path $pf.ProviderPath -Parent; $prof = Split-Path $dir -Leaf
+            if ($prof -eq 'System Profile') { continue }
+            $txt = ''
+            try { $txt = [IO.File]::ReadAllText($pf.ProviderPath); $sp = Join-Path $dir 'Secure Preferences'; if (Test-Path -LiteralPath $sp) { $txt += [IO.File]::ReadAllText($sp) } } catch { continue }
+            $checked++; $who = $b[0] + ' (' + (($pf.ProviderPath -split '\\')[2]) + ', ' + $prof + ')'
+            foreach ($s in @(Get-NotificationSites $txt)) { $out += (& $mk 'Notificaciones' ($who + ': ' + $s) $s 'Este sitio puede mandar avisos a Windows. Si muestra anuncios o "virus detectado" falsos, bloquealo' 'ATENCION' 'abrir' @($b[0], 'notificaciones')) }
+            foreach ($h in @(Get-BrowserHijack $txt)) {
+                $g = 'ATENCION'; if ($h.Pagina -eq 'buscador') { $g = 'CRITICO' }
+                $out += (& $mk 'Navegador' ($who + ': ' + $h.Que) $h.Url 'Apunta a un sitio desconocido (asi cambia el adware el buscador y la pagina de inicio)' $g 'abrir' @($b[0], $h.Pagina))
+            }
+        }
+    }
+
+    Write-Host '  Revisando accesos directos de los navegadores...'
+    $sh = $null; try { $sh = New-Object -ComObject WScript.Shell } catch {}
+    $lnkDirs = @('Users\*\Desktop', 'Users\*\OneDrive*\Desktop', 'Users\*\OneDrive*\Escritorio', 'Users\*\AppData\Roaming\Microsoft\Internet Explorer\Quick Launch\User Pinned\TaskBar',
+        'Users\*\AppData\Roaming\Microsoft\Windows\Start Menu\Programs', 'ProgramData\Microsoft\Windows\Start Menu\Programs')
+    if ($sh) {
+        foreach ($l in @(Get-ChildItem -Path @($lnkDirs | ForEach-Object { "$env:SystemDrive\" + $_ + '\*.lnk' }) -ErrorAction SilentlyContinue)) {
+            $s = $null; try { $s = $sh.CreateShortcut($l.FullName) } catch { continue }
+            $h = Get-ShortcutHijack $s.TargetPath $s.Arguments
+            if (-not $h) { continue }
+            $checked++
+            $out += (& $mk 'Acceso directo' $l.FullName ($s.TargetPath + ' ' + $s.Arguments) ('Abre ' + ($h.Urls -join ', ') + ' cada vez que usas este acceso directo') 'CRITICO' 'acceso' @($l.FullName, $h.Limpio))
         }
     }
     if ($domain) { foreach ($f in @($out | Where-Object { $_.Accion -eq 'politica' })) { $f.Gravedad = 'ATENCION'; $f.Razon += ' (el equipo es de una empresa: puede ser del area de sistemas)' } }
@@ -6924,7 +7023,8 @@ function Get-MalwareFindings {
 
 function T-MalwareHunt {
     Write-Section 'Buscar malware escondido'
-    Write-Host '  Revisa donde se esconden los virus y el adware para arrancar solos: inicio, tareas, servicios y navegador.' -ForegroundColor DarkGray
+    Write-Host '  Revisa donde se esconden los virus y el adware: inicio, tareas, servicios, navegador (extensiones,' -ForegroundColor DarkGray
+    Write-Host '  notificaciones, buscador y pagina de inicio) y los accesos directos de los navegadores.' -ForegroundColor DarkGray
     Write-Host '  No borra nada: lo que elijas se DESACTIVA con respaldo (la opcion 21 lo vuelve a activar).' -ForegroundColor DarkGray
     $r = Get-MalwareFindings
     $all = @($r.Hallazgos | Sort-Object @{ Expression = { if ($_.Gravedad -eq 'CRITICO') { 0 } else { 1 } } }, Tipo)
@@ -6947,7 +7047,7 @@ function T-MalwareHunt {
     Write-Host ''
     Write-Host '  Si reconoces algo (un programa tuyo, un antivirus, un driver), NO lo desactives.' -ForegroundColor DarkGray
     $idx = @(Get-Selection (Read-Host '  Numeros a desactivar (ej: 1,3), ENTER = ninguno') $all.Count '#')
-    $exts = @()
+    $pages = @()
     foreach ($k in $idx) {
         $f = $all[$k]
         switch ($f.Accion) {
@@ -6955,12 +7055,17 @@ function T-MalwareHunt {
             'tarea'     { Disable-TaskTracked $f.Dato }
             'servicio'  { Disable-ServiceTracked $f.Dato }
             'politica'  { $d = $f.Dato; Step ('Quitar politica del navegador: ' + $f.Nombre) { Remove-RegTracked $d[0] $d[1] } }
-            'extension' { $exts += $f.Dato }
+            'acceso'    { $d = $f.Dato; Step ('Quitar la pagina pegada al acceso directo: ' + (Split-Path $d[0] -Leaf)) { Repair-ShortcutTracked $d[0] $d[1] } }
+            'abrir'     { $pages += ($f.Dato -join '|') }
         }
     }
-    foreach ($b in @($exts | Select-Object -Unique)) {
-        Write-Host ('  Las extensiones se quitan desde el propio navegador. Se abre la pagina de extensiones de ' + $b + ': pulsa "Quitar".') -ForegroundColor Cyan
-        $exe = @{ Chrome = 'chrome.exe'; Edge = 'msedge.exe'; Brave = 'brave.exe' }[$b]; $url = @{ Chrome = 'chrome://extensions'; Edge = 'edge://extensions'; Brave = 'brave://extensions' }[$b]
+    $how = @{ extensiones = 'pulsa "Quitar" en la extension'; notificaciones = 'en "Permitido", quita o bloquea los sitios que no conozcas'
+        buscador = 'elige Google o Bing y borra el buscador raro'; inicio = 'elige abrir "Nueva pestana" y quita las paginas raras'; boton = 'pon la pagina de inicio en "Nueva pestana"' }
+    foreach ($pg in @($pages | Select-Object -Unique)) {
+        $b, $what = $pg -split '\|'
+        $url = Get-BrowserPage $b $what
+        Write-Host ('  ' + $b + ' no deja cambiar esto desde fuera. Se abre ' + $url + ': ' + $how[$what] + '.') -ForegroundColor Cyan
+        $exe = @{ Chrome = 'chrome.exe'; Edge = 'msedge.exe'; Brave = 'brave.exe' }[$b]
         if (-not $global:DryRun) { try { Start-Process $exe $url -ErrorAction Stop } catch { Write-Host ('  Abre ' + $b + ' y escribe ' + $url + ' en la barra de direcciones.') -ForegroundColor Yellow } }
     }
     Write-Host ''
@@ -7514,6 +7619,7 @@ function Restore-TrackedChanges {
         try {
             if ($id.StartsWith('TAREA|')) { $null = schtasks.exe /Change /TN $id.Substring(6) /Enable 2>&1 }
             elseif ($id.StartsWith('SERVICIO|')) { Set-Service -Name $id.Substring(9) -StartupType $orig -ErrorAction Stop }
+            elseif ($id.StartsWith('LNK|')) { $s = (New-Object -ComObject WScript.Shell).CreateShortcut($id.Substring(4)); $s.Arguments = $orig; $s.Save() }
             else {
                 $i = $id.LastIndexOf('|'); $path = $id.Substring(0, $i); $name = $id.Substring($i + 1)
                 if ($orig -eq '<NO-EXISTIA>') { Remove-ItemProperty -Path $path -Name $name -ErrorAction SilentlyContinue }

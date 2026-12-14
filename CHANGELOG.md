@@ -1,5 +1,13 @@
 # Changelog
 
+## 2.3.0
+
+- Opción 93: ahora también detecta el navegador secuestrado.
+  - Sitios con permiso para mandar notificaciones (los avisos falsos de "virus detectado").
+  - Buscador, página de inicio y páginas al abrir que apuntan a sitios desconocidos.
+  - Accesos directos de Chrome, Edge, Brave, Firefox u Opera con una página pegada. Se reparan solos y la opción 21 los deja como estaban.
+  - Lo que el navegador protege (notificaciones, buscador, inicio) se cambia en su propia página de ajustes, que se abre directamente.
+
 ## 2.2.0
 
 - Opción 92: con dos antivirus activos ofrece desinstalar el que no es de Microsoft (usa la opción 29 filtrada por fabricante) y nombra la herramienta oficial de limpieza si quedan restos. Nunca toca Microsoft Defender.
