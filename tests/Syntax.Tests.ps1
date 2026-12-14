@@ -14,3 +14,7 @@ Test-Case 'el .bat es ASCII' {
     $bad = 0; foreach ($x in $b) { if ($x -gt 127) { $bad++ } }
     Assert-Equal 0 $bad 'Hay bytes no ASCII'
 }
+Test-Case 'no hay dos funciones con el mismo nombre (la ultima pisaria a la primera)' {
+    $dup = @((Get-MGAst).FindAll({ param($a) $a -is [System.Management.Automation.Language.FunctionDefinitionAst] }, $true) | Group-Object Name | Where-Object { $_.Count -gt 1 } | ForEach-Object { $_.Name })
+    Assert-Equal 0 $dup.Count ('Repetidas: ' + ($dup -join ', '))
+}

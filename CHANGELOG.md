@@ -1,5 +1,17 @@
 # Changelog
 
+## 2.4.0
+
+- Opción 93: revisa también dónde se protegen el malware y los intrusos.
+  - **Antivirus:** exclusiones de Microsoft Defender (marca en rojo el disco entero, carpetas de usuario, Temp o tipos como .exe) y políticas que lo apagan.
+  - **Escondites avanzados:** programas secuestrados (Image File Execution Options y SilentProcessExit), suscripciones WMI, Winlogon (Shell y Userinit) y AppInit_DLLs.
+  - **Red:** DNS fijo en servidores desconocidos y proxy automático (PAC).
+  - **Control remoto:** AnyDesk, TeamViewer, RustDesk, ScreenConnect, UltraViewer y similares, instalados o sueltos en Descargas o el Escritorio. Avisa si AnyDesk tiene acceso sin vigilancia.
+  - **Cuentas:** administradores ocultos, la cuenta Administrador integrada activada y otras cuentas de administrador.
+- Opción 93: escribe **C** para desactivar de una vez todo lo marcado en rojo; el resultado entra en el informe.
+- La opción 21 deshace también las exclusiones quitadas, las cuentas desactivadas y el DNS. Las suscripciones WMI no se pueden deshacer, pero quedan anotadas en el registro.
+- Nueva prueba: avisa si dos funciones tienen el mismo nombre.
+
 ## 2.3.0
 
 - Opción 93: ahora también detecta el navegador secuestrado.

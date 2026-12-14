@@ -52,7 +52,7 @@ Todas las opciones, con su explicación, están en el **[manual](MANUAL.md)**.
 
 - **Dejar al 100% (1):** diagnostica, hace el mantenimiento completo, arregla cada pendiente y, si hace falta, **reinicia solo y continúa al iniciar sesión** (hasta 5 rondas). Termina con un panel de antes y después.
 - **Acelerar inteligente (92):** detecta qué frena al equipo (disco mecánico, RAM lenta o en un solo canal, disco lleno, procesador frenado por temperatura, disco al 100 %, dos antivirus activos, telemetría del fabricante). Aplica solo lo útil según el hardware (PC vieja, laptop o moderna) y mide el antes y el después, incluido el tiempo de encendido.
-- **Buscar malware escondido (93):** revisa programas de inicio, tareas programadas, servicios, accesos directos y, en Chrome, Edge y Brave, extensiones, notificaciones basura, buscador y página de inicio cambiados, y las políticas con las que el adware secuestra el navegador. Muestra solo lo sospechoso, con el motivo.
+- **Buscar malware escondido (93):** revisa programas de inicio, tareas programadas, servicios, exclusiones del antivirus, escondites avanzados (WMI, Winlogon, programas secuestrados), DNS, programas de control remoto, cuentas de administrador ocultas, accesos directos y, en Chrome, Edge y Brave, extensiones, notificaciones basura, buscador y página de inicio cambiados, y las políticas con las que el adware secuestra el navegador. Muestra solo lo sospechoso, con el motivo.
 - **Informe con puntuación (1 a 4):** una puntuación de 0 a 100 que solo cuenta lo que se puede arreglar con software, la lista de pendientes con su solución y, aparte, las notas de hardware e historial.
 - **Para técnicos:** ficha técnica del equipo (50), historial de análisis (62), migración a otro equipo (83), hoja de servicio para el cliente (84) y mantenimiento semanal programado (85).
 
@@ -92,7 +92,11 @@ En Windows 7 y 8 el programa se adapta solo: lo que esas versiones no tienen se 
 
 Los informes y registros se guardan en `Escritorio\MG Toolkit - Informes` (opción **87**).
 
-## Novedades de la v2.3
+## Novedades de la v2.4
+
+- **Malware e intrusos (93):** exclusiones de Defender, escondites avanzados, DNS cambiado, programas de control remoto (ideal para víctimas de estafas de "soporte técnico") y cuentas de administrador ocultas. **C** desactiva todo lo rojo de una vez.
+
+**v2.3**
 
 - **Navegador secuestrado (93):** detecta sitios con notificaciones basura, buscador o página de inicio cambiados y accesos directos del navegador con una página pegada. Repara los accesos directos y abre la página de ajustes exacta para lo demás.
 

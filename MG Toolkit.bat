@@ -32,7 +32,7 @@ $ErrorActionPreference = 'Continue'
 $ProgressPreference    = 'SilentlyContinue'
 $global:AppName   = 'MG Toolkit - Herramientas de Limpieza y Optimizacion de Windows'
 $global:AppAuthor = 'Matthew Garay'
-$global:AppVer    = '2.3.0'
+$global:AppVer    = '2.4.0'
 try { $Host.UI.RawUI.WindowTitle = $global:AppName + ' v' + $global:AppVer + ' - por ' + $global:AppAuthor } catch {}
 
 # ---------- Verificacion de privilegios de administrador ----------
@@ -6905,6 +6905,25 @@ function Get-ShortcutHijack([string]$target, [string]$arguments) {
     return (New-Object PSObject -Property @{ Urls = @($urls | ForEach-Object { $_.Trim('"') }); Limpio = ($clean -replace '\s+', ' ').Trim() })
 }
 
+function Remove-ExclusionTracked([string]$kind, [string]$value) {
+    Save-BackupValue ('DEFEXCL|' + $kind + '|' + $value) 'Existia'
+    $p = @{}; $p['Exclusion' + $kind] = $value
+    Remove-MpPreference @p -ErrorAction Stop
+}
+
+function Reset-DnsTracked([string]$key, [int]$index) {
+    Save-RegOriginal $key 'NameServer'
+    $r = (Get-WmiObject Win32_NetworkAdapterConfiguration -Filter ('Index=' + $index)).SetDNSServerSearchOrder()
+    if ($r.ReturnValue -ne 0) { throw ('Windows respondio el codigo ' + $r.ReturnValue) }
+}
+
+function Disable-AccountTracked([string]$name) {
+    if ($name -eq $env:USERNAME) { throw 'No se desactiva la cuenta con la que estas trabajando' }
+    Save-BackupValue ('CUENTA|' + $name) 'Activa'
+    $null = net.exe user $name /active:no
+    if ($LASTEXITCODE -ne 0) { throw 'net user fallo' }
+}
+
 function Repair-ShortcutTracked([string]$path, [string]$newArgs) {
     $s = (New-Object -ComObject WScript.Shell).CreateShortcut($path)
     Save-BackupValue ('LNK|' + $path) ([string]$s.Arguments)
@@ -6916,6 +6935,72 @@ function Get-BrowserPage([string]$b, [string]$what) {
     if ($b -eq 'Edge' -and $what -match '^(inicio|boton)$') { $page = 'settings/startHomeNTP' }
     if ($b -eq 'Brave' -and $what -eq 'inicio') { $page = 'settings/getStarted' }
     return (@{ Chrome = 'chrome'; Edge = 'edge'; Brave = 'brave' }[$b] + '://' + $page)
+}
+
+# Exclusion de Microsoft Defender -> @(gravedad, motivo). Lo excluido nunca se analiza: el malware se excluye a si mismo.
+function Get-ExclusionRisk([string]$value, [string]$kind) {
+    $v = [Environment]::ExpandEnvironmentVariables([string]$value).Trim().TrimEnd('\')
+    $bad = ''
+    if ($kind -eq 'Extension') { if ($v.TrimStart('.') -match '(?i)^(exe|dll|ps1|bat|cmd|vbs|vbe|js|jse|wsf|hta|scr|com|msi|jar|lnk)$') { $bad = 'Excluye un tipo de programa entero (.' + $v.TrimStart('.') + ')' } }
+    elseif ($kind -eq 'Process' -and [IO.Path]::GetFileName($v) -match '(?i)^(powershell|pwsh|cmd|wscript|cscript|mshta|rundll32|regsvr32|svchost|explorer)\.exe$') { $bad = 'Excluye una herramienta de Windows que usan los virus' }
+    elseif ($v -match '(?i)^[a-z]:$|^[a-z]:\\(Users|Windows|ProgramData|Program Files( \(x86\))?|Windows\\System32)$|\\Users\\[^\\]+(\\AppData(\\(Roaming|Local|LocalLow))?)?$|\\Temp$|\\(Downloads|Descargas|Desktop|Escritorio)$|\\Users\\Public') { $bad = 'Excluye una carpeta enorme o donde se esconden los virus' }
+    if (-not $bad) { $bad = Get-SuspiciousReason $v }
+    if ($bad) { return @('CRITICO', ($bad + ': el antivirus no la revisa')) }
+    return @('ATENCION', 'El antivirus no revisa esto. Dejalo solo si sabes que programa lo puso')
+}
+
+# DNS de confianza: redes locales y los servidores publicos grandes (Google, Cloudflare, Quad9, OpenDNS, AdGuard, CleanBrowsing, Level3)
+function Test-KnownDns([string]$ip) {
+    if ($ip -match '^(10\.|127\.|192\.168\.|169\.254\.|172\.(1[6-9]|2\d|3[01])\.)') { return $true }
+    return (@('8.8.8.8', '8.8.4.4', '1.1.1.1', '1.0.0.1', '1.1.1.2', '1.0.0.2', '1.1.1.3', '1.0.0.3', '9.9.9.9', '149.112.112.112', '9.9.9.11', '149.112.112.11',
+            '208.67.222.222', '208.67.220.220', '208.67.222.123', '208.67.220.123', '94.140.14.14', '94.140.15.15', '94.140.14.15', '94.140.15.16',
+            '185.228.168.9', '185.228.169.9', '185.228.168.168', '185.228.169.168', '4.2.2.1', '4.2.2.2') -contains $ip)
+}
+
+# Winlogon arranca el escritorio: Shell debe ser solo explorer.exe y Userinit solo userinit.exe ('' = normal)
+function Get-WinlogonIssue([string]$name, [string]$value) {
+    $v = [Environment]::ExpandEnvironmentVariables([string]$value).Trim()
+    if (-not $v) { return '' }
+    if ($name -eq 'Shell' -and $v -notmatch '(?i)^"?([a-z]:\\windows\\)?explorer\.exe"?,?$') { return 'Windows arranca otro programa junto con el escritorio' }
+    if ($name -eq 'Userinit' -and $v -notmatch '(?i)^([a-z]:\\windows\\system32\\)?userinit(\.exe)?,?$') { return 'Windows ejecuta otro programa al iniciar sesion' }
+    return ''
+}
+
+# Image File Execution Options "Debugger": al abrir $exe se abre $debugger en su lugar -> @(gravedad, motivo)
+function Get-IfeoRisk([string]$exe, [string]$debugger) {
+    $leaf = [IO.Path]::GetFileName((Get-CommandExe $debugger))
+    if ($leaf -match '(?i)^(procexp(64)?|ProcessHacker|SystemInformer|vsjitdebugger|windbg|ntsd|cdb)\.exe$') { return @('ATENCION', 'Abre ' + $leaf + ' en lugar de ' + $exe + ' (herramienta conocida, normalmente la pone un tecnico)') }
+    if ($exe -match '(?i)^(MsMpEng|MpCmdRun|MSASCui|SecHealthUI|SecurityHealth\w*|mbam\w*|avast\w*|avg\w*|avp\w*|ekrn|egui|bdagent|Norton\w*|mcshield|taskmgr|regedit|msconfig|cmd|powershell|mrt|rstrui|explorer|utilman|sethc|osk|Magnify|Narrator)\.exe$') { return @('CRITICO', 'Impide abrir ' + $exe + ' o lo cambia por otro programa (truco de virus para que no lo quites)') }
+    if (Get-SuspiciousReason $debugger) { return @('CRITICO', 'Al abrir ' + $exe + ' se ejecuta un programa de una carpeta rara') }
+    return @('ATENCION', 'Al abrir ' + $exe + ' se ejecuta ' + $leaf + ' en su lugar')
+}
+
+# Nombre del programa de control remoto ('' = no es uno). Los estafadores de "soporte tecnico" instalan estos.
+function Get-RemoteToolName([string]$name) {
+    $m = [regex]::Match([string]$name, '(?i)(AnyDesk|TeamViewer|RustDesk|ScreenConnect|ConnectWise Control|UltraViewer|Supremo|AeroAdmin|Ammyy|Splashtop|LogMeIn|GoTo Resolve|Remote Utilities|DWService|HopToDesk|Zoho Assist|RemotePC|NetSupport|LiteManager|Radmin(?![ _-]?VPN)|Atera|Action1|Chrome Remote Desktop|Getscreen|AweSun|ToDesk|Sunlogin|RealVNC|TightVNC|UltraVNC|TigerVNC)')
+    if (-not $m.Success) { return '' }
+    foreach ($n in @('AnyDesk', 'TeamViewer', 'RustDesk', 'ScreenConnect', 'UltraViewer', 'Supremo', 'AeroAdmin', 'Splashtop', 'LogMeIn', 'HopToDesk', 'NetSupport', 'LiteManager', 'Radmin')) { if ($m.Value -ieq $n) { return $n } }
+    return $m.Value
+}
+
+# Administradores locales activos: Name, Sid, Oculta (escondida de la pantalla de inicio de sesion)
+function Get-LocalAdminAccounts {
+    $g = @(Get-WmiObject Win32_Group -Filter "LocalAccount=True AND SID='S-1-5-32-544'" -ErrorAction SilentlyContinue)[0]
+    if (-not $g) { return @() }
+    $members = @()
+    try {
+        foreach ($m in @(([ADSI]('WinNT://./' + $g.Name + ',group')).psbase.Invoke('Members'))) {
+            $path = [string]$m.GetType().InvokeMember('ADsPath', 'GetProperty', $null, $m, $null)
+            if ($path -match ('(?i)/' + [regex]::Escape($env:COMPUTERNAME) + '/([^/]+)$')) { $members += $matches[1] }
+        }
+    } catch { return @() }
+    $hidden = Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Winlogon\SpecialAccounts\UserList' -ErrorAction SilentlyContinue
+    $out = @()
+    foreach ($u in @(Get-WmiObject Win32_UserAccount -Filter ("LocalAccount=True AND Domain='" + $env:COMPUTERNAME + "'") -ErrorAction SilentlyContinue)) {
+        if ($u.Disabled -or $members -notcontains $u.Name) { continue }
+        $out += (New-Object PSObject -Property @{ Name = $u.Name; Sid = [string]$u.SID; Oculta = ($hidden -and $hidden.($u.Name) -eq 0) })
+    }
+    return $out
 }
 
 function Get-MalwareFindings {
@@ -6953,6 +7038,101 @@ function Get-MalwareFindings {
     Write-Host '  Revisando servicios...'
     foreach ($s in @(Get-WmiObject Win32_Service -ErrorAction SilentlyContinue | Where-Object { $_.StartMode -ne 'Disabled' -and $_.PathName })) {
         $checked++; $out += @(& $judge 'Servicio' ($s.DisplayName + ' (' + $s.Name + ')') ([string]$s.PathName) 'servicio' $s.Name)
+    }
+
+    Write-Host '  Revisando el antivirus (exclusiones y politicas que lo apagan)...'
+    $mp = $null; try { $mp = Get-MpPreference -ErrorAction Stop } catch {}
+    if ($mp) {
+        foreach ($kind in @('Path', 'Process', 'Extension')) {
+            foreach ($v in @($mp.('Exclusion' + $kind))) {
+                if (-not $v -or [string]$v -match '^N/A') { continue }
+                $checked++; $rk = Get-ExclusionRisk ([string]$v) $kind
+                $out += (& $mk 'Antivirus' ('Exclusion de Defender (' + @{ Path = 'carpeta'; Process = 'programa'; Extension = 'tipo de archivo' }[$kind] + ')') ([string]$v) $rk[1] $rk[0] 'exclusion' @($kind, [string]$v))
+            }
+        }
+    }
+    foreach ($pv in @(@('HKLM:\SOFTWARE\Policies\Microsoft\Windows Defender', 'DisableAntiSpyware'), @('HKLM:\SOFTWARE\Policies\Microsoft\Windows Defender', 'DisableAntiVirus'),
+            @('HKLM:\SOFTWARE\Policies\Microsoft\Windows Defender\Real-Time Protection', 'DisableRealtimeMonitoring'), @('HKLM:\SOFTWARE\Policies\Microsoft\Windows Defender\Real-Time Protection', 'DisableBehaviorMonitoring'),
+            @('HKLM:\SOFTWARE\Policies\Microsoft\Windows Defender\Real-Time Protection', 'DisableOnAccessProtection'), @('HKLM:\SOFTWARE\Policies\Microsoft\Windows Defender\Real-Time Protection', 'DisableIOAVProtection'))) {
+        $checked++
+        if ((Get-ItemProperty -Path $pv[0] -ErrorAction SilentlyContinue).($pv[1]) -eq 1) { $out += (& $mk 'Antivirus' ('Politica ' + $pv[1]) ($pv[0] + '\' + $pv[1] + ' = 1') 'Una politica apaga Microsoft Defender (lo hacen los virus para que no los encuentre)' 'CRITICO' 'politica' $pv) }
+    }
+
+    Write-Host '  Revisando escondites avanzados (programas secuestrados, WMI, Winlogon)...'
+    $nt = 'SOFTWARE\Microsoft\Windows NT\CurrentVersion'
+    foreach ($root in @("HKLM:\$nt\Image File Execution Options", "HKLM:\SOFTWARE\WOW6432Node\Microsoft\Windows NT\CurrentVersion\Image File Execution Options")) {
+        foreach ($k in @(Get-ChildItem -Path $root -ErrorAction SilentlyContinue)) {
+            $dbg = $null; try { $dbg = $k.GetValue('Debugger') } catch {}
+            if (-not $dbg) { continue }
+            $checked++; $rk = Get-IfeoRisk $k.PSChildName ([string]$dbg)
+            $out += (& $mk 'Escondite' ('Programa secuestrado: ' + $k.PSChildName) ([string]$dbg) $rk[1] $rk[0] 'politica' @(($root + '\' + $k.PSChildName), 'Debugger'))
+        }
+    }
+    foreach ($k in @(Get-ChildItem -Path "HKLM:\$nt\SilentProcessExit" -ErrorAction SilentlyContinue)) {
+        $mon = $null; try { $mon = $k.GetValue('MonitorProcess') } catch {}
+        if (-not $mon) { continue }
+        $checked++; $g = 'ATENCION'; if (Get-SuspiciousReason ([string]$mon)) { $g = 'CRITICO' }
+        $out += (& $mk 'Escondite' ('Al cerrar ' + $k.PSChildName) ([string]$mon) ('Cada vez que se cierra ' + $k.PSChildName + ' se ejecuta otro programa') $g 'politica' @(("HKLM:\$nt\SilentProcessExit\" + $k.PSChildName), 'MonitorProcess'))
+    }
+    $wl = "HKLM:\$nt\Winlogon"; $wv = Get-ItemProperty -Path $wl -ErrorAction SilentlyContinue
+    foreach ($d in @(@('Shell', 'explorer.exe'), @('Userinit', ($env:SystemRoot + '\system32\userinit.exe,')))) {
+        $checked++; $why = Get-WinlogonIssue $d[0] ([string]$wv.($d[0]))
+        if ($why) { $out += (& $mk 'Escondite' ('Winlogon ' + $d[0]) ([string]$wv.($d[0])) $why 'CRITICO' 'regset' @($wl, $d[0], $d[1], 'String')) }
+    }
+    $hs = [string](Get-ItemProperty -Path "HKCU:\$nt\Winlogon" -ErrorAction SilentlyContinue).Shell
+    if ($hs) { $out += (& $mk 'Escondite' 'Winlogon Shell del usuario' $hs 'Cambia el escritorio solo para este usuario (Windows no usa este valor normalmente)' 'CRITICO' 'politica' @("HKCU:\$nt\Winlogon", 'Shell')) }
+    foreach ($ak in @("HKLM:\$nt\Windows", "HKLM:\SOFTWARE\WOW6432Node\Microsoft\Windows NT\CurrentVersion\Windows")) {
+        $av = Get-ItemProperty -Path $ak -ErrorAction SilentlyContinue; $checked++
+        if ($av -and ([string]$av.AppInit_DLLs).Trim() -and $av.LoadAppInit_DLLs -eq 1) { $out += (& $mk 'Escondite' 'AppInit_DLLs' ([string]$av.AppInit_DLLs) 'Mete una DLL dentro de cada programa que se abre' 'CRITICO' 'regset' @($ak, 'LoadAppInit_DLLs', 0, 'DWord')) }
+    }
+    foreach ($bind in @(Get-WmiObject -Namespace 'root\subscription' -Class __FilterToConsumerBinding -ErrorAction SilentlyContinue)) {
+        $c = $null; try { $c = [wmi]('\\.\root\subscription:' + [string]$bind.Consumer) } catch {}
+        if (-not $c) { continue }
+        $checked++; $cmd = ''
+        if ($c.__CLASS -eq 'CommandLineEventConsumer') { $cmd = [string]$c.CommandLineTemplate; if (-not $cmd) { $cmd = [string]$c.ExecutablePath } }
+        elseif ($c.__CLASS -eq 'ActiveScriptEventConsumer') { $cmd = [string]$c.ScriptFileName; if (-not $cmd) { $cmd = [string]$c.ScriptText } }
+        else { continue }
+        $out += (& $mk 'Escondite' ('Suscripcion WMI: ' + $c.Name) $cmd 'Ejecuta codigo escondido en WMI, sin aparecer en el inicio ni en las tareas' 'CRITICO' 'wmi' $bind)
+    }
+
+    Write-Host '  Revisando DNS y proxy...'
+    foreach ($a in @(Get-WmiObject Win32_NetworkAdapterConfiguration -Filter 'IPEnabled=True' -ErrorAction SilentlyContinue)) {
+        $ik = 'HKLM:\SYSTEM\CurrentControlSet\Services\Tcpip\Parameters\Interfaces\' + $a.SettingID
+        $ns = [string](Get-ItemProperty -Path $ik -ErrorAction SilentlyContinue).NameServer
+        if (-not $ns.Trim()) { continue }   # automatico: lo da el router
+        $checked++; $bad = @($ns -split '[,\s]+' | Where-Object { $_ -and -not (Test-KnownDns $_) })
+        if ($bad.Count -gt 0) { $out += (& $mk 'Red' ('DNS fijo en ' + $a.Description) $ns ('Servidor DNS desconocido (' + ($bad -join ', ') + '): puede llevarte a paginas falsas aunque escribas bien la direccion') 'CRITICO' 'dns' @($ik, $a.Index)) }
+    }
+    $isk = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Internet Settings'
+    $pac = [string](Get-ItemProperty -Path $isk -ErrorAction SilentlyContinue).AutoConfigURL; $checked++
+    if ($pac) { $out += (& $mk 'Red' 'Proxy automatico (PAC)' $pac 'Un archivo decide por donde pasa tu navegacion (el adware lo usa para meter anuncios o espiar)' 'CRITICO' 'politica' @($isk, 'AutoConfigURL')) }
+
+    Write-Host '  Revisando programas de control remoto...'
+    $seen = @{}
+    foreach ($e in @(Get-UninstallEntries | Where-Object { $_.DisplayName })) {
+        $tn = Get-RemoteToolName ([string]$e.DisplayName)
+        if (-not $tn -or $seen[$tn]) { continue }
+        $seen[$tn] = $true; $checked++
+        $when = ''; if ([string]$e.InstallDate -match '^(\d{4})(\d\d)(\d\d)$') { $when = ' (instalado el ' + $matches[3] + '/' + $matches[2] + '/' + $matches[1] + ')' }
+        $why = 'Permite manejar este equipo a distancia. Si no lo instalaste tu o tu tecnico, quitalo'
+        if ($tn -eq 'AnyDesk') { foreach ($cf in @("$env:ProgramData\AnyDesk\system.conf", "$env:ProgramData\AnyDesk\service.conf")) { if ((Test-Path -LiteralPath $cf) -and [IO.File]::ReadAllText($cf) -match 'pwd_hash|unattended') { $why = 'Tiene ACCESO SIN VIGILANCIA: alguien puede entrar sin que aceptes. ' + $why; break } } }
+        $out += (& $mk 'Control remoto' ([string]$e.DisplayName + $when) $tn $why 'ATENCION' 'desinstalar' $tn)
+    }
+    foreach ($f in @(Get-ChildItem -Path @("$env:SystemDrive\Users\*\Downloads\*.exe", "$env:SystemDrive\Users\*\Desktop\*.exe", "$env:SystemDrive\Users\*\OneDrive*\Desktop\*.exe", "$env:SystemDrive\Users\*\OneDrive*\Escritorio\*.exe") -ErrorAction SilentlyContinue)) {
+        $tn = Get-RemoteToolName $f.Name
+        if (-not $tn) { continue }
+        $checked++
+        $out += (& $mk 'Control remoto' ($tn + ' sin instalar (' + $f.LastWriteTime.ToString('dd/MM/yyyy') + ')') $f.FullName 'Version portable: los estafadores de "soporte tecnico" piden bajarla para entrar. Borrala si no es tuya' 'ATENCION' 'carpeta' $f.FullName)
+    }
+
+    Write-Host '  Revisando cuentas de administrador...'
+    $admins = @(Get-LocalAdminAccounts)
+    foreach ($u in $admins) {
+        if ($u.Name -eq $env:USERNAME) { continue }
+        $checked++
+        if ($u.Oculta) { $out += (& $mk 'Cuenta' $u.Name 'Administrador oculto' 'Cuenta de administrador ESCONDIDA de la pantalla de inicio: asi vuelven a entrar los intrusos' 'CRITICO' 'cuenta' $u.Name) }
+        elseif ($u.Sid -match '-500$') { $out += (& $mk 'Cuenta' $u.Name 'Administrador integrado' 'La cuenta Administrador de Windows esta activada (viene apagada de fabrica)' 'ATENCION' 'cuenta' $u.Name) }
+        else { $out += (& $mk 'Cuenta' $u.Name 'Administrador' 'Puede instalar y cambiar todo. Si no sabes de quien es, desactivala' 'ATENCION' 'cuenta' $u.Name) }
     }
 
     Write-Host '  Revisando extensiones y politicas de Chrome, Edge y Brave...'
@@ -7017,14 +7197,14 @@ function Get-MalwareFindings {
             $out += (& $mk 'Acceso directo' $l.FullName ($s.TargetPath + ' ' + $s.Arguments) ('Abre ' + ($h.Urls -join ', ') + ' cada vez que usas este acceso directo') 'CRITICO' 'acceso' @($l.FullName, $h.Limpio))
         }
     }
-    if ($domain) { foreach ($f in @($out | Where-Object { $_.Accion -eq 'politica' })) { $f.Gravedad = 'ATENCION'; $f.Razon += ' (el equipo es de una empresa: puede ser del area de sistemas)' } }
+    if ($domain) { foreach ($f in @($out | Where-Object { @('politica', 'exclusion', 'dns', 'cuenta', 'regset') -contains $_.Accion -and $_.Gravedad -eq 'CRITICO' })) { $f.Gravedad = 'ATENCION'; $f.Razon += ' (el equipo es de una empresa: puede ser del area de sistemas)' } }
     return (New-Object PSObject -Property @{ Hallazgos = @($out | Where-Object { $_ }); Revisados = $checked })
 }
 
 function T-MalwareHunt {
     Write-Section 'Buscar malware escondido'
-    Write-Host '  Revisa donde se esconden los virus y el adware: inicio, tareas, servicios, navegador (extensiones,' -ForegroundColor DarkGray
-    Write-Host '  notificaciones, buscador y pagina de inicio) y los accesos directos de los navegadores.' -ForegroundColor DarkGray
+    Write-Host '  Revisa donde se esconden los virus, el adware y los intrusos: inicio, tareas, servicios, antivirus,' -ForegroundColor DarkGray
+    Write-Host '  escondites avanzados, DNS, control remoto, cuentas, navegador y sus accesos directos.' -ForegroundColor DarkGray
     Write-Host '  No borra nada: lo que elijas se DESACTIVA con respaldo (la opcion 21 lo vuelve a activar).' -ForegroundColor DarkGray
     $r = Get-MalwareFindings
     $all = @($r.Hallazgos | Sort-Object @{ Expression = { if ($_.Gravedad -eq 'CRITICO') { 0 } else { 1 } } }, Tipo)
@@ -7046,19 +7226,34 @@ function T-MalwareHunt {
     }
     Write-Host ''
     Write-Host '  Si reconoces algo (un programa tuyo, un antivirus, un driver), NO lo desactives.' -ForegroundColor DarkGray
-    $idx = @(Get-Selection (Read-Host '  Numeros a desactivar (ej: 1,3), ENTER = ninguno') $all.Count '#')
-    $pages = @()
+    $nCrit = @($all | Where-Object { $_.Gravedad -eq 'CRITICO' }).Count
+    $ask = '  Numeros a desactivar (ej: 1,3), ENTER = ninguno'
+    if ($nCrit -gt 0) { $ask = '  Numeros a desactivar (ej: 1,3), C = los ' + $nCrit + ' en rojo, ENTER = ninguno' }
+    $sel = Read-Host $ask
+    if ($nCrit -gt 0 -and $sel.Trim() -ieq 'C') { $idx = @(0..($nCrit - 1)) } else { $idx = @(Get-Selection $sel $all.Count '#') }
+    $pages = @(); $done = 0
     foreach ($k in $idx) {
-        $f = $all[$k]
+        if (Test-Cancel) { break }
+        $f = $all[$k]; $done++
         switch ($f.Accion) {
             'inicio'    { $e = $f.Dato; Step ('Desactivar inicio: ' + $e.Nombre) { Set-StartupApproved $e $false } }
             'tarea'     { Disable-TaskTracked $f.Dato }
             'servicio'  { Disable-ServiceTracked $f.Dato }
-            'politica'  { $d = $f.Dato; Step ('Quitar politica del navegador: ' + $f.Nombre) { Remove-RegTracked $d[0] $d[1] } }
+            'politica'  { $d = $f.Dato; Step ('Quitar: ' + $f.Nombre) { Remove-RegTracked $d[0] $d[1] } }
+            'regset'    { $d = $f.Dato; Step ('Dejar como viene de fabrica: ' + $f.Nombre) { Set-RegTracked $d[0] $d[1] $d[2] $d[3] } }
+            'exclusion' { $d = $f.Dato; Step ('Quitar exclusion del antivirus: ' + $d[1]) { Remove-ExclusionTracked $d[0] $d[1] } }
+            'dns'       { $d = $f.Dato; Step ('Volver el DNS a automatico: ' + $f.Nombre) { Reset-DnsTracked $d[0] $d[1] } }
+            'cuenta'    { $n = $f.Dato; Step ('Desactivar la cuenta ' + $n) { Disable-AccountTracked $n } }
+            'wmi'       { $b = $f.Dato; Step ('Quitar suscripcion WMI: ' + $f.Nombre) { Write-Log ('[WMI QUITADA] ' + $f.Nombre + ' | ' + $f.Detalle); $b.Delete() } }
+            'desinstalar' { T-Uninstall $f.Dato }
+            'carpeta'   { $done--; Write-Host ('  Se abre la carpeta de ' + (Split-Path $f.Dato -Leaf) + ': borralo si no es tuyo.') -ForegroundColor Cyan; if (-not $global:DryRun) { Start-Process explorer.exe ('/select,"' + $f.Dato + '"') } }
             'acceso'    { $d = $f.Dato; Step ('Quitar la pagina pegada al acceso directo: ' + (Split-Path $d[0] -Leaf)) { Repair-ShortcutTracked $d[0] $d[1] } }
-            'abrir'     { $pages += ($f.Dato -join '|') }
+            'abrir'     { $done--; $pages += ($f.Dato -join '|') }
         }
     }
+    if ($done -gt 0) { Add-Result 'OK' 'Malware escondido' ([string]$done + ' de ' + $all.Count + ' sospechosos desactivados o quitados') }
+    if (@($idx | Where-Object { $all[$_].Accion -eq 'wmi' }).Count -gt 0) { Write-Host '  Las suscripciones WMI quitadas no se pueden deshacer con la 21 (quedan anotadas en el registro de la sesion).' -ForegroundColor DarkGray }
+    if (@($idx | Where-Object { $all[$_].Accion -eq 'dns' }).Count -gt 0) { $null = ipconfig.exe /flushdns }
     $how = @{ extensiones = 'pulsa "Quitar" en la extension'; notificaciones = 'en "Permitido", quita o bloquea los sitios que no conozcas'
         buscador = 'elige Google o Bing y borra el buscador raro'; inicio = 'elige abrir "Nueva pestana" y quita las paginas raras'; boton = 'pon la pagina de inicio en "Nueva pestana"' }
     foreach ($pg in @($pages | Select-Object -Unique)) {
@@ -7619,6 +7814,8 @@ function Restore-TrackedChanges {
         try {
             if ($id.StartsWith('TAREA|')) { $null = schtasks.exe /Change /TN $id.Substring(6) /Enable 2>&1 }
             elseif ($id.StartsWith('SERVICIO|')) { Set-Service -Name $id.Substring(9) -StartupType $orig -ErrorAction Stop }
+            elseif ($id.StartsWith('DEFEXCL|')) { $pp = $id.Split('|', 3); $p = @{}; $p['Exclusion' + $pp[1]] = $pp[2]; Add-MpPreference @p -ErrorAction Stop }
+            elseif ($id.StartsWith('CUENTA|')) { $null = net.exe user $id.Substring(7) /active:yes }
             elseif ($id.StartsWith('LNK|')) { $s = (New-Object -ComObject WScript.Shell).CreateShortcut($id.Substring(4)); $s.Arguments = $orig; $s.Save() }
             else {
                 $i = $id.LastIndexOf('|'); $path = $id.Substring(0, $i); $name = $id.Substring($i + 1)
