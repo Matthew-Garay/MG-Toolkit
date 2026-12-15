@@ -1036,22 +1036,32 @@ function M4-Startup {
 function M4-Speed {
     Write-Section 'Acelerar: navegadores, precarga y disco'
     # SysMain y TRIM solo se tocan si el disco de Windows es SSD (en HDD SysMain si ayuda)
-    $ssd = $false
+    $media = ''
     try {
         $num = (Get-Partition -DriveLetter $env:SystemDrive.Substring(0, 1) -ErrorAction Stop).DiskNumber
         $pd  = @(Get-PhysicalDisk -ErrorAction Stop | Where-Object { [string]$_.DeviceId -eq [string]$num })
-        $ssd = ($pd.Count -gt 0 -and [string]$pd[0].MediaType -eq 'SSD')
-    } catch { $ssd = $false }
+        if ($pd.Count -gt 0) { $media = [string]$pd[0].MediaType }
+    } catch { $media = '' }
+    $ssd = ($media -eq 'SSD')
+    $hdd = ($media -eq 'HDD')
 
     Step 'Edge: ahorro de memoria (las pestanas inactivas dejan de ocupar RAM)' { Set-RegTracked 'HKLM:\SOFTWARE\Policies\Microsoft\Edge' 'MemorySaverModeEnabled' 1 }
     Step 'Chrome: ahorro de memoria (las pestanas inactivas dejan de ocupar RAM)' { Set-RegTracked 'HKLM:\SOFTWARE\Policies\Google\Chrome' 'HighEfficiencyModeEnabled' 1 }
     Step 'Chrome: no sigue corriendo en segundo plano al cerrarlo' { Set-RegTracked 'HKLM:\SOFTWARE\Policies\Google\Chrome' 'BackgroundModeEnabled' 0 }
+    Step 'Entrega de actualizaciones solo desde Microsoft (no usa tu red para pasarlas a otras PCs)' { Set-RegTracked 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\DeliveryOptimization' 'DODownloadMode' 0 }
 
     if ($ssd) {
         Disable-ServiceTracked 'SysMain'
         Step 'TRIM activado (el SSD borra mejor los bloques libres)' { fsutil behavior set DisableDeleteNotify 0 | Out-Null }
+    } elseif ($hdd) {
+        # En disco mecanico el indexado de busqueda compite con el resto por el disco: pasa a manual (la busqueda sigue funcionando)
+        $wsMode = Get-SvcStartMode 'WSearch'
+        if ($wsMode -eq 'Automatic') {
+            Step 'Busqueda de Windows en manual (en disco mecanico el indexado frena al equipo)' { Save-BackupValue 'SERVICIO|WSearch' $wsMode; Set-Service -Name WSearch -StartupType Manual }
+        }
+        Write-Host '  SysMain se deja activo: en disco mecanico si ayuda.' -ForegroundColor DarkGray
     } else {
-        Write-Host '  Disco mecanico o no detectado: SysMain y TRIM se dejan como estan.' -ForegroundColor DarkGray
+        Write-Host '  Disco no detectado: SysMain, TRIM y busqueda se dejan como estan.' -ForegroundColor DarkGray
     }
     Write-Host '  Edge y Chrome toman el cambio al reiniciarlos. Edge y Chrome muestran "administrado por su organizacion": es el ajuste, no un problema.' -ForegroundColor DarkGray
     Write-Host '  Para deshacer todo: opcion 21.' -ForegroundColor DarkGray
@@ -6900,6 +6910,18 @@ function Restore-TrackedChanges {
         try {
             if ($id.StartsWith('TAREA|')) { $null = schtasks.exe /Change /TN $id.Substring(6) /Enable 2>&1 }
             elseif ($id.StartsWith('SERVICIO|')) { Set-Service -Name $id.Substring(9) -StartupType $orig -ErrorAction Stop }
+            elseif ($id.StartsWith('INICIO|')) {
+                $nm = $id.Substring(7)
+                $ent = @(Get-StartupEntries | Where-Object { $_.Nombre -eq $nm })
+                if ($ent.Count -gt 0) { Set-StartupApproved $ent[0] $true }
+            }
+            elseif ($id.StartsWith('DEFENDER|')) {
+                switch ($id.Substring(9)) {
+                    'ScanScheduleTime'           { Set-MpPreference -ScanScheduleTime $orig }
+                    'ScanScheduleQuickScanTime'  { Set-MpPreference -ScanScheduleQuickScanTime $orig }
+                    'ScanOnlyIfIdleEnabled'      { Set-MpPreference -ScanOnlyIfIdleEnabled ([bool]::Parse($orig)) }
+                }
+            }
             else {
                 $i = $id.LastIndexOf('|'); $path = $id.Substring(0, $i); $name = $id.Substring($i + 1)
                 if ($orig -eq '<NO-EXISTIA>') { Remove-ItemProperty -Path $path -Name $name -ErrorAction SilentlyContinue }
@@ -7165,7 +7187,21 @@ button:hover{border-color:var(--muted)}
 .rail a:hover{color:var(--ink);background:var(--soft)}
 main{min-width:0;padding-top:22px}
 section{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:20px 22px;margin:0 0 18px;scroll-margin-top:12px}
-section>h2{font-size:21px;margin:0 0 4px}
+section{box-shadow:0 1px 2px rgba(16,24,40,.05)}
+section>h2{font-size:21px;margin:0 0 4px;position:relative;padding-left:14px}
+section>h2::before{content:"";position:absolute;left:0;top:4px;bottom:4px;width:4px;border-radius:3px;background:var(--accent)}
+.kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px;margin:0 0 14px}
+.kpi{background:var(--soft);border:1px solid var(--line);border-radius:10px;padding:12px 14px}
+.kpi b{display:block;font-family:Bahnschrift,"Segoe UI",sans-serif;font-size:24px;font-weight:700;line-height:1.1;font-variant-numeric:tabular-nums}
+.kpi span{color:var(--muted);font-size:13px}
+.spark{display:flex;align-items:flex-end;gap:2px;height:110px;background:var(--soft);border:1px solid var(--line);border-radius:8px;padding:8px 8px 6px;margin:6px 0 4px}
+.spark i{flex:1 1 0;min-width:2px;background:var(--series);border-radius:2px 2px 0 0;opacity:.9}
+.spark i.mid{background:var(--warn-dot)}.spark i.hi{background:var(--crit-dot)}
+.plan{list-style:none;margin:0;padding:0;display:grid;gap:8px;counter-reset:plan}
+.plan li{counter-increment:plan;display:grid;grid-template-columns:30px minmax(0,1fr);gap:12px;align-items:start;padding:12px 14px;border:1px solid var(--line);border-radius:10px;background:var(--panel)}
+.plan li::before{content:counter(plan);display:grid;place-items:center;width:28px;height:28px;border-radius:50%;background:var(--accent);color:var(--panel);font-family:Bahnschrift,"Segoe UI",sans-serif;font-weight:700}
+.plan .rec{margin-top:3px}
+.up-good{color:var(--ok);font-weight:700}.up-bad{color:var(--crit);font-weight:700}
 .lead{color:var(--muted);margin:0 0 14px;max-width:70ch}
 h3{font-size:16px;margin:18px 0 8px}
 .hero{display:grid;grid-template-columns:auto 1fr;gap:10px 28px;align-items:center}
@@ -7448,7 +7484,7 @@ function Get-HtmlReliability($rel) {
 }
 
 function Get-HtmlBench($r) {
-    if (-not $r) { return '<p class="note">Todav&iacute;a no se midi&oacute; el rendimiento en esta sesi&oacute;n. Usa la opci&oacute;n <b>86</b> (Pruebas de rendimiento) y vuelve a generar el informe.</p>' }
+    if (-not $r) { return '<p class="note">Todav&iacute;a no se midi&oacute; el rendimiento en esta sesi&oacute;n. Usa la opci&oacute;n <b>22</b> (Pruebas de rendimiento) y vuelve a generar el informe.</p>' }
     $h = '<p><span class="bigidx">' + $r.Indice + '</span> <span class="note">puntos en el &iacute;ndice MG (1000 = laptop de gama media de 2023 con Ryzen 5 y DDR5)</span></p><div class="bars">'
     foreach ($x in (Get-BenchRows $r)) {
         $w = [math]::Min(100, [double]$x.P / 2)
@@ -7500,6 +7536,73 @@ function Get-HtmlHistory($hist, $cmp, $cur) {
     return $h
 }
 
+# Tarjeta de cifra (KPI) para el informe
+function Get-HtmlKpi([string]$titulo, [string]$valor) {
+    return '<div class="kpi"><b>' + $valor + '</b><span>' + $titulo + '</span></div>'
+}
+
+# "Que hacer primero": las 6 cosas mas importantes, en orden de prioridad
+function Get-HtmlPlan($sorted) {
+    $acc = @($sorted | Where-Object { ($_.Estado -eq 'CRITICO' -or $_.Estado -eq 'ATENCION') -and $_.Recomendacion } | Select-Object -First 6)
+    if ($acc.Count -eq 0) { return '' }
+    $items = ''
+    foreach ($x in $acc) { $items += '<li><div><b>' + (Enc-Html $x.Elemento) + ':</b> ' + (Enc-Html $x.Detalle) + '<div class="rec">' + (Enc-Html $x.Recomendacion) + '</div></div></li>' }
+    return Get-HtmlSection 'plan' 'Qu&eacute; hacer primero' 'Ordenado por prioridad. Lo que baja la puntuaci&oacute;n va primero.' ('<ol class="plan">' + $items + '</ol>')
+}
+
+# Grafica del disco segundo a segundo + tabla
+function Get-HtmlDisco($d) {
+    $filas = @($d.Filas)
+    $c = '<div class="kpis">' + (Get-HtmlKpi 'Disco en promedio' ([string]$d.DiscoProm + ' %')) + (Get-HtmlKpi 'Pico de disco' ([string]$d.DiscoPico + ' %')) +
+         (Get-HtmlKpi 'Paginas/s promedio' ([string]$d.PaginasProm)) + (Get-HtmlKpi 'Segundos medidos' ([string]$d.Segundos)) + '</div>'
+    $c += '<p><b>Veredicto:</b> ' + (Enc-Html ([string]$d.Veredicto)) + '</p>'
+    $c += '<div class="spark" role="img" aria-label="Uso del disco por segundo">'
+    foreach ($f in $filas) {
+        $cls = ''; if ([int]$f.Disco -ge 90) { $cls = ' class="hi"' } elseif ([int]$f.Disco -ge 60) { $cls = ' class="mid"' }
+        $h = [math]::Max(3, [math]::Min(100, [int]$f.Disco))
+        $c += '<i' + $cls + ' style="height:' + $h + '%" title="' + $f.Seg + ' s: ' + $f.Disco + ' %"></i>'
+    }
+    $c += '</div><p class="note">Cada barra es un segundo. Rojo: 90 % o mas. Amarillo: 60 % o mas.</p>'
+    $rows = @(); foreach ($f in $filas) { $rows += ,@([string]$f.Seg, ([string]$f.Disco + ' %'), [string]$f.Cola, [string]$f.Paginas, ([string]$f.LeerMBs), ([string]$f.EscribirMBs), [string]$f.Proceso) }
+    $c += Get-HtmlTable @('Seg', 'Disco', 'Cola', 'Paginas/s', 'Leer MB/s', 'Escribir MB/s', 'Proceso con mas E/S') $rows 'Medicion segundo a segundo' @(0, 2, 3, 4, 5)
+    $c += '<p class="note">La actividad por proceso incluye la comunicacion interna de los programas (por ejemplo VS Code), no solo el disco: junto con la paginacion dice la causa.</p>'
+    return $c
+}
+
+# Antes y despues de la opcion 14
+function Get-HtmlAccel($a) {
+    $defs = @(
+        @('RAM libre (GB)', 'RamLibreGB', $false), @('Paginas por segundo', 'Paginas', $true), @('Disco en promedio (%)', 'DiscoProm', $true),
+        @('Programas al inicio', 'Inicio', $true), @('RAM de navegadores (MB)', 'NavegadoresMB', $true), @('RAM de VS Code (MB)', 'CodeMB', $true),
+        @('Indice MG (mas es mejor)', 'Indice', $false))
+    $c = '<div class="tw"><table><caption>Mismas medidas, antes y despues de la opcion 14</caption><thead><tr><th scope="col">Medida</th><th scope="col" class="n">Antes</th><th scope="col" class="n">Despues</th><th scope="col" class="n">Cambio</th></tr></thead><tbody>'
+    foreach ($d in $defs) {
+        $antes = $a.Antes.($d[1]); $desp = $a.Despues.($d[1]); $txt = 'sin dato'; $cls = ''
+        if ($null -ne $antes -and $null -ne $desp) {
+            $dif = [double]$desp - [double]$antes
+            $mejor = $dif -gt 0; if ($d[2]) { $mejor = $dif -lt 0 }
+            $txt = ('{0:+0.##;-0.##;0}' -f $dif)
+            if ($dif -ne 0) { if ($mejor) { $cls = 'up-good' } else { $cls = 'up-bad' } }
+        }
+        $c += '<tr><td>' + (Enc-Html $d[0]) + '</td><td class="n">' + (Enc-Html ([string]$antes)) + '</td><td class="n">' + (Enc-Html ([string]$desp)) + '</td><td class="n ' + $cls + '">' + (Enc-Html $txt) + '</td></tr>'
+    }
+    $c += '</tbody></table></div>'
+    $c += '<p class="note">Medido el ' + ([datetime]$a.Antes.Fecha).ToString('dd/MM/yyyy HH:mm') + '. Verde = mejoro. Los navegadores aplican el ahorro de memoria al reiniciarse: vuelve a medir despues de reiniciarlos.</p>'
+    return $c
+}
+
+# Extensiones: cuantas hay, cuanto ocupan y cuanta RAM usan sus procesos
+function Get-HtmlExt($e) {
+    $rows = @()
+    foreach ($r in @($e.Resumen)) { $rows += ,@([string]$r.Origen, [string]$r.Extensiones, ([string]$r.MBDisco + ' MB'), ([string]$r.RamProcesos + ' MB'), [string]$r.Procesos) }
+    $c = Get-HtmlTable @('Programa', 'Extensiones', 'Tamano en disco', 'RAM de sus procesos', 'Procesos') $rows '' @(1, 2, 3, 4)
+    $top = @($e.Top); $rows2 = @()
+    foreach ($x in $top) { $rows2 += ,@([string]$x.Origen, [string]$x.Nombre, ([string]$x.MB + ' MB')) }
+    if ($rows2.Count -gt 0) { $c += Get-HtmlTable @('Programa', 'Extension', 'Tamano en disco') $rows2 'Las 15 que mas ocupan' @(2) }
+    $c += '<p class="note">La RAM se mide por proceso: para ver cuanta usa cada extension, abre el Administrador de tareas de Chrome o Edge (Mas herramientas). Quita las que no uses.</p>'
+    return $c
+}
+
 function Write-HtmlReport([int]$score, [string]$label, $inv, $rel, $hist, $cmp, $cur) {
     if (-not $inv) { $inv = Get-HardwareInventory }
     $sorted = @($global:Checks | Sort-Object -Property @{ Expression = { Get-SevRank $_.Estado } }, Categoria)
@@ -7529,6 +7632,10 @@ function Write-HtmlReport([int]$score, [string]$label, $inv, $rel, $hist, $cmp, 
     $bh = Get-InvValue $inv 'bateria' 'Capacidad actual'; if ($bh) { $facts += ,@('Bater&iacute;a', $bh) }
     $fh = '<dl class="facts">'; foreach ($f in $facts) { if ($f[1]) { $fh += '<div><dt>' + $f[0] + '</dt><dd>' + (Enc-Html $f[1]) + '</dd></div>' } }; $fh += '</dl>'
     & $add ('<section id="resumen" class="hero" aria-label="Resumen"><div class="score ' + $sc + '"><span class="num">' + $score + '</span><span class="of">/100</span></div><div class="verdict">' + $v + '</div>' + (Get-HtmlAreas) + $fh + '</section>')
+
+    # ----- Que hacer primero -----
+    $pl = Get-HtmlPlan $sorted
+    if ($pl) { & $add $pl }
 
     # ----- Pendientes y notas -----
     $c = ''; if ($fixL.Count -eq 0) { $c = '<p class="empty">Nada pendiente. Todo lo que se puede arreglar est&aacute; en orden.</p>' } else { $c = Get-HtmlItems $fixL }
@@ -7563,8 +7670,16 @@ function Write-HtmlReport([int]$score, [string]$label, $inv, $rel, $hist, $cmp, 
         $c += '<h3>Informes de energ&iacute;a de Windows</h3><div class="files">'
         foreach ($e in $ef) { $c += '<a href="' + (Enc-Html ([Uri]::EscapeDataString([IO.Path]::GetFileName($e.F)))) + '">' + (Enc-Html $e.N) + ', ' + $e.Hora.ToString('dd/MM HH:mm') + '</a>' }
         $c += '</div>'
-    } else { $c += '<p class="note">Para ver el desgaste de la bater&iacute;a y qu&eacute; gasta energ&iacute;a, usa la opci&oacute;n <b>88</b> (Informes de energ&iacute;a).</p>' }
+    } else { $c += '<p class="note">Para ver el desgaste de la bater&iacute;a y qu&eacute; gasta energ&iacute;a, usa la opci&oacute;n <b>63</b> (Informes de energ&iacute;a).</p>' }
     & $add (Get-HtmlSection 'rendimiento' 'Rendimiento y energ&iacute;a' '' $c)
+
+    # ----- Medidas de las opciones 92 a 95 y la 14 (si se corrieron en este equipo) -----
+    $dw = $global:Results['DiscoWatch']; if (-not $dw) { $dw = Get-UltimaMedida 'disco' }
+    if ($dw) { & $add (Get-HtmlSection 'disco' 'Disco al 100 %: qui&eacute;n lo satura' 'Medido segundo a segundo con la opci&oacute;n 92. Sirve para saber la causa real y no adivinarla.' (Get-HtmlDisco $dw)) }
+    $ac = $global:Results['Acelerar']; if (-not $ac) { $ac = Get-UltimaMedida 'acelerar' }
+    if ($ac) { & $add (Get-HtmlSection 'acelerar' 'Antes y despu&eacute;s de acelerar' 'Medido con la prueba de rendimiento antes y despu&eacute;s de la opci&oacute;n 14.' (Get-HtmlAccel $ac)) }
+    $ex = $global:Results['Extensiones']; if (-not $ex) { $ex = Get-UltimaMedida 'extensiones' }
+    if ($ex) { & $add (Get-HtmlSection 'extensiones' 'Extensiones y RAM' 'Cu&aacute;ntas extensiones hay, cu&aacute;nto ocupan y cu&aacute;nta RAM usan sus procesos (opci&oacute;n 94).' (Get-HtmlExt $ex)) }
 
     # ----- Historial -----
     & $add (Get-HtmlSection 'historial' 'Historial' 'Cada an&aacute;lisis queda guardado en el equipo para comparar el antes y el despu&eacute;s.' (Get-HtmlHistory $hist $cmp $cur))
@@ -7616,7 +7731,12 @@ function Write-HtmlReport([int]$score, [string]$label, $inv, $rel, $hist, $cmp, 
 
     $nav = @(@('resumen', 'Resumen'), @('pendientes', 'Pendientes'))
     if ($noteL.Count -gt 0) { $nav += ,@('notas', 'Notas') }
-    $nav += @(@('ficha', 'Ficha t&eacute;cnica'), @('seguridad', 'Seguridad'), @('estabilidad', 'Estabilidad'), @('rendimiento', 'Rendimiento'), @('historial', 'Historial'))
+    if ($pl) { $nav += ,@('plan', 'Qu&eacute; hacer primero') }
+    $nav += @(@('ficha', 'Ficha t&eacute;cnica'), @('seguridad', 'Seguridad'), @('estabilidad', 'Estabilidad'), @('rendimiento', 'Rendimiento'))
+    if ($dw) { $nav += ,@('disco', 'Disco 100 %') }
+    if ($ac) { $nav += ,@('acelerar', 'Antes y despu&eacute;s') }
+    if ($ex) { $nav += ,@('extensiones', 'Extensiones') }
+    $nav += ,@('historial', 'Historial')
     if ($global:Results.ContainsKey('Inicio')) { $nav += ,@('hecho', 'Lo que se hizo') }
     if (@($global:Missing).Count -gt 0) { $nav += ,@('programas', 'Programas') }
     $nav += ,@('diagnostico', 'Diagn&oacute;stico completo')
@@ -7961,6 +8081,306 @@ function Show-GuiMenu {
 # =====================================================================
 #   LISTA DE OPCIONES (la usan la consola y la interfaz grafica)
 # =====================================================================
+# ===================== ACELERAR Y DIAGNOSTICAR (opciones 92 a 95) =====================
+$global:MedidasDir    = Join-Path $env:ProgramData 'MGToolkit\Medidas'
+$global:RellenoInicio = @('Browser Assistant', 'AAMUpdater', 'AdobeGCInvoker', 'Adobe Creative Cloud', 'CCleaner', 'Spotify')
+$global:NavegadoresWeb = @('chrome', 'msedge', 'firefox', 'opera', 'brave', 'vivaldi')
+
+# Guarda una medida en ProgramData\MGToolkit\Medidas (la usa el informe)
+function Save-Medida([string]$nombre, $obj) {
+    try {
+        if (-not (Test-Path -LiteralPath $global:MedidasDir)) { New-Item -ItemType Directory -Path $global:MedidasDir -Force | Out-Null }
+        $f = Join-Path $global:MedidasDir ($nombre + '_' + (Get-Date -Format 'yyyy-MM-dd_HH-mm-ss') + '.json')
+        [IO.File]::WriteAllText($f, ($obj | ConvertTo-Json -Depth 6), (New-Object Text.UTF8Encoding($true)))
+        return $f
+    } catch { Write-Log ('[AVISO] No se guardo la medida ' + $nombre + ': ' + $_.Exception.Message); return $null }
+}
+
+# Ultima medida guardada con ese nombre (o $null)
+function Get-UltimaMedida([string]$nombre) {
+    try {
+        $f = Get-ChildItem -LiteralPath $global:MedidasDir -Filter ($nombre + '_*.json') -ErrorAction SilentlyContinue | Sort-Object Name | Select-Object -Last 1
+        if (-not $f) { return $null }
+        return (Get-Content -LiteralPath $f.FullName -Raw -Encoding UTF8 | ConvertFrom-Json)
+    } catch { return $null }
+}
+
+# Opcion 92: mide cada segundo el disco, la paginacion y el proceso que mas archivos mueve
+function T-DiskWatch([int]$Secs = 60) {
+    Write-Section 'Disco al 100 %: quien lo satura, segundo a segundo'
+    Write-Host ('  Mide ' + $Secs + ' segundos. Usa el equipo como sueles hacerlo cuando se pone lento.') -ForegroundColor Yellow
+    Write-Host '  Ctrl+C la detiene y guarda lo medido hasta ese momento.' -ForegroundColor DarkGray
+    if ($global:DryRun) { Write-Host ('  [SIM] Se medirian ' + $Secs + ' segundos de disco, paginacion y procesos.') -ForegroundColor DarkYellow; return }
+    $rows = New-Object System.Collections.ArrayList
+    Write-Host ''
+    Write-Host '    Seg   Disco   Cola  Paginas/s  Leer MB/s  Escribir MB/s  Mas activo' -ForegroundColor White
+    for ($i = 1; $i -le $Secs; $i++) {
+        if (Test-Cancel) { break }
+        $d   = Get-CimInstance Win32_PerfFormattedData_PerfDisk_PhysicalDisk -Filter "Name='_Total'"
+        $mem = Get-CimInstance Win32_PerfFormattedData_PerfOS_Memory
+        $acc = @{}
+        foreach ($p in @(Get-CimInstance Win32_PerfFormattedData_PerfProc_Process | Where-Object { $_.Name -notin '_Total', 'Idle' })) {
+            $n = $p.Name -replace '#\d+$', ''
+            $acc[$n] = [double]$acc[$n] + [double]$p.IOReadBytesPersec + [double]$p.IOWriteBytesPersec
+        }
+        $top = @($acc.GetEnumerator() | Sort-Object Value -Descending | Select-Object -First 1)
+        $proc = ''; $procMB = 0.0
+        if ($top.Count -gt 0) { $proc = [string]$top[0].Key; $procMB = [math]::Round([double]$top[0].Value / 1MB, 1) }
+        $row = New-Object PSObject -Property @{
+            Seg = $i; Disco = [int]$d.PercentDiskTime; Cola = [int]$d.CurrentDiskQueueLength; Paginas = [int]$mem.PagesPersec
+            LeerMBs = [math]::Round([double]$d.DiskReadBytesPersec / 1MB, 1); EscribirMBs = [math]::Round([double]$d.DiskWriteBytesPersec / 1MB, 1)
+            Proceso = $proc; ProcesoMBs = $procMB }
+        [void]$rows.Add($row)
+        Write-Host ('   {0,4}  {1,5} %  {2,5}  {3,9}  {4,9:N1}  {5,13:N1}  {6} ({7:N1} MB/s)' -f $i, $row.Disco, $row.Cola, $row.Paginas, $row.LeerMBs, $row.EscribirMBs, $proc, $procMB)
+        Start-Sleep -Seconds 1
+    }
+    if ($rows.Count -eq 0) { Write-Host '  No se midio nada.' -ForegroundColor Yellow; return }
+
+    $prom    = [math]::Round(($rows | Measure-Object Disco -Average).Average)
+    $pico    = [int](($rows | Measure-Object Disco -Maximum).Maximum)
+    $pagProm = [math]::Round(($rows | Measure-Object Paginas -Average).Average)
+    $alto = @($rows | Where-Object { $_.Disco -ge 90 })
+    if ($alto.Count -eq 0) {
+        $veredicto = 'En este tiempo el disco no llego al 90 %. Si se congela solo a ratos, vuelve a medir justo cuando pase.'
+    } else {
+        $grp = @($alto | Group-Object Proceso | Sort-Object Count -Descending)
+        $cul = [string]$grp[0].Name; if (-not $cul) { $cul = 'ninguno visible' }
+        $pagAlto = [math]::Round(($alto | Measure-Object Paginas -Average).Average)
+        $veredicto = 'Llego al 90 % en ' + $alto.Count + ' de ' + $rows.Count + ' segundos. Proceso con mas actividad de E/S en esos segundos: ' + $cul + ' (cuenta tambien la comunicacion interna, no solo el disco). Paginas/s en esos segundos: ' + $pagAlto + '.'
+        if ($pagAlto -ge 1000) { $veredicto += ' Causa probable: la RAM esta llena y Windows usa el disco como memoria (cerrar programas o ampliar la RAM).' }
+        elseif ($cul -ne 'ninguno visible') { $veredicto += ' Causa probable: ' + $cul + ' (si es antivirus, indexado o actualizacion, esperar a que termine).' }
+    }
+    Write-Host ''
+    $caja = @('RESULTADO DE LA MEDICION', ('Disco promedio ' + $prom + ' %   pico ' + $pico + ' %   paginas/s promedio ' + $pagProm))
+    $palabras = @($veredicto -split ' '); $linea = ''
+    foreach ($w in $palabras) { if (($linea + ' ' + $w).Trim().Length -gt 74) { $caja += $linea.Trim(); $linea = $w } else { $linea = $linea + ' ' + $w } }
+    if ($linea.Trim()) { $caja += $linea.Trim() }
+    Write-Box $caja 'Yellow'
+
+    $obj = New-Object PSObject -Property @{ Fecha = (Get-Date).ToString('s'); Segundos = $rows.Count; DiscoProm = $prom; DiscoPico = $pico; PaginasProm = $pagProm; Veredicto = $veredicto; Filas = @($rows) }
+    $global:Results['DiscoWatch'] = $obj
+    [void](Save-Medida 'disco' $obj)
+    if (-not (Test-Path -LiteralPath $global:LogDir)) { New-Item -ItemType Directory -Path $global:LogDir -Force | Out-Null }
+    $txt = Join-Path $global:LogDir ('Disco_100_' + (Get-Date -Format 'yyyy-MM-dd_HH-mm') + '.txt')
+    $lines = @('MG Toolkit - Disco al 100 %', ('Equipo: ' + $env:COMPUTERNAME + '   Fecha: ' + (Get-Date).ToString('dd/MM/yyyy HH:mm')), '',
+               'Seg  Disco%  Cola  Paginas/s  Leer MB/s  Escribir MB/s  Proceso mas activo')
+    foreach ($r in $rows) { $lines += ('{0,3}  {1,5}  {2,4}  {3,9}  {4,8:N1}  {5,12:N1}  {6} ({7:N1} MB/s)' -f $r.Seg, $r.Disco, $r.Cola, $r.Paginas, $r.LeerMBs, $r.EscribirMBs, $r.Proceso, $r.ProcesoMBs) }
+    $lines += ''; $lines += $veredicto
+    [IO.File]::WriteAllText($txt, ($lines -join "`r`n"), (New-Object Text.UTF8Encoding($true)))
+    Write-Host ('  Reporte guardado: ' + $txt) -ForegroundColor Green
+    Write-Log ('[OK] Disco al 100 %: promedio ' + $prom + ' %, pico ' + $pico + ' %')
+}
+
+# Foto del equipo para comparar antes y despues (usa la misma medicion de la opcion 22)
+function Get-AccelSnapshot([bool]$conIndice) {
+    $ram  = Get-RamStatus
+    $live = Get-LiveLoad
+    $inicio = @(Get-StartupEntries | Where-Object { $_.Estado -eq 'Activo' }).Count
+    $navMB = 0; $codeMB = 0
+    foreach ($g in @(Get-Process | Group-Object Name)) {
+        $mb = [math]::Round((($g.Group | Measure-Object WorkingSet64 -Sum).Sum) / 1MB)
+        if ($global:NavegadoresWeb -contains $g.Name) { $navMB += $mb }
+        if ($g.Name -eq 'Code') { $codeMB = $mb }
+    }
+    $indice = $null
+    if ($conIndice) { try { $b = Invoke-Benchmark $false; if ($b) { $indice = [int]$b.Indice } } catch { Write-Log ('[AVISO] Indice de prueba: ' + $_.Exception.Message) } }
+    return New-Object PSObject -Property @{
+        Fecha = (Get-Date).ToString('s'); RamLibreGB = [math]::Round([double]$ram.Libre, 2); RamTotalGB = [double]$ram.Total
+        Paginas = $(if ($live) { [math]::Round([double]$live.PagesAvg) } else { $null })
+        DiscoProm = $(if ($live) { [math]::Round([double]$live.DiskAvg) } else { $null })
+        Inicio = $inicio; NavegadoresMB = $navMB; CodeMB = $codeMB; Indice = $indice }
+}
+
+function Show-AccelCompare($a, $d) {
+    $filas = @(
+        @('RAM libre (GB)',            $a.RamLibreGB,    $d.RamLibreGB,    $false),
+        @('Paginas por segundo',       $a.Paginas,       $d.Paginas,       $true),
+        @('Disco en promedio (%)',     $a.DiscoProm,     $d.DiscoProm,     $true),
+        @('Programas al inicio',       $a.Inicio,        $d.Inicio,        $true),
+        @('RAM de navegadores (MB)',   $a.NavegadoresMB, $d.NavegadoresMB, $true),
+        @('RAM de VS Code (MB)',       $a.CodeMB,        $d.CodeMB,        $true),
+        @('Indice MG (mas es mejor)',  $a.Indice,        $d.Indice,        $false))
+    Write-Host ''
+    Write-Host ('   {0,-28} {1,10} {2,10}   {3}' -f 'Medida', 'Antes', 'Despues', 'Cambio') -ForegroundColor White
+    foreach ($f in $filas) {
+        $antes = $f[1]; $desp = $f[2]; $menosEsMejor = $f[3]
+        $cambio = 'sin dato'; $color = 'DarkGray'
+        if ($null -ne $antes -and $null -ne $desp) {
+            $dif = [double]$desp - [double]$antes
+            $mejor = $dif -gt 0; if ($menosEsMejor) { $mejor = $dif -lt 0 }
+            $cambio = ('{0:+0.##;-0.##;0}' -f $dif)
+            $color = 'Yellow'; if ($dif -eq 0) { $color = 'DarkGray' } elseif ($mejor) { $color = 'Green' }
+        }
+        Write-Host ('   {0,-28} {1,10} {2,10}   {3}' -f $f[0], $antes, $desp, $cambio) -ForegroundColor $color
+    }
+    Write-Host '   Verde = mejoro. Amarillo = empeoro (las medidas varian un poco en cada corrida).' -ForegroundColor DarkGray
+}
+
+# Opcion 14: mide, aplica los cambios de acelerar y vuelve a medir
+function T-Accelerate {
+    Write-Section 'Acelerar el equipo: medicion antes y despues'
+    if ($global:DryRun) {
+        Write-Host '  [SIM] Paso 1: medicion ANTES (incluye la prueba de rendimiento).' -ForegroundColor DarkYellow
+        M4-Power; M4-Visual; M4-Game; M4-Speed
+        Write-Host '  [SIM] Paso 3: medicion DESPUES (incluye la prueba de rendimiento).' -ForegroundColor DarkYellow
+        return
+    }
+    Write-Host '  Paso 1 de 3: medicion ANTES (unos 40 segundos). Cierra lo que no uses.' -ForegroundColor Yellow
+    $antes = Get-AccelSnapshot $true
+    if (Test-Cancel) { return }
+    Write-Section 'Paso 2 de 3: aplicando los cambios'
+    M4-Power; M4-Visual; M4-Game; M4-Speed
+    if (Test-Cancel) { return }
+    Write-Section 'Paso 3 de 3: medicion DESPUES'
+    Write-Host '  Los navegadores aplican el ahorro de memoria al reiniciarse. Para ver el efecto completo, vuelve a medir despues de reiniciarlos.' -ForegroundColor DarkGray
+    $despues = Get-AccelSnapshot $true
+    Show-AccelCompare $antes $despues
+    $obj = New-Object PSObject -Property @{ Antes = $antes; Despues = $despues }
+    $global:Results['Acelerar'] = $obj
+    [void](Save-Medida 'acelerar' $obj)
+    Write-Log ('[OK] Acelerar: indice ' + $antes.Indice + ' -> ' + $despues.Indice)
+}
+
+# Opcion 93: quita del inicio el software de relleno conocido (con confirmacion y deshacer)
+function T-StartupJunk {
+    Write-Section 'Quitar del inicio el software de relleno conocido'
+    $hits = @(Get-StartupEntries | Where-Object { $e = $_; $e.Estado -eq 'Activo' -and @($global:RellenoInicio | Where-Object { $e.Nombre -like ('*' + $_ + '*') }).Count -gt 0 })
+    if ($hits.Count -eq 0) { Write-Host '  No hay software de relleno conocido arrancando con Windows. Nada que cambiar.' -ForegroundColor Green; return }
+    Write-Host '  Estos programas arrancan con Windows y casi nunca hacen falta:' -ForegroundColor Yellow
+    foreach ($h in $hits) { Write-Host ('   - ' + $h.Nombre + '   (' + $h.Origen + ')') }
+    Write-Host '  Se desactivan, no se borran. Se deshacen con la opcion 21.' -ForegroundColor DarkGray
+    if ($global:DryRun) { foreach ($h in $hits) { Step ('Quitar del inicio: ' + $h.Nombre) { } }; return }
+    if (-not (Confirm-Action ('Quitar del inicio estos ' + $hits.Count + ' programas?'))) { Write-Host '  Sin cambios.' -ForegroundColor DarkGray; return }
+    foreach ($h in $hits) {
+        Step ('Quitar del inicio: ' + $h.Nombre) { Save-BackupValue ('INICIO|' + $h.Nombre) 'Activo'; Set-StartupApproved $h $false }
+    }
+}
+
+# Resuelve nombres tipo __MSG_appName__ de las extensiones de Chrome y Edge
+function Resolve-ExtNombre([string]$dir, [string]$nombre) {
+    if ($nombre -notlike '__MSG_*') { return $nombre }
+    $key = $nombre -replace '^__MSG_', '' -replace '__$', ''
+    foreach ($loc in @('es', 'es_419', 'en', 'en_US')) {
+        $mf = Join-Path $dir ('_locales\' + $loc + '\messages.json')
+        if (-not (Test-Path -LiteralPath $mf)) { continue }
+        try {
+            $m = Get-Content -LiteralPath $mf -Raw -Encoding UTF8 | ConvertFrom-Json
+            $p = $m.PSObject.Properties[$key]
+            if ($p -and $p.Value.message) { return [string]$p.Value.message }
+        } catch {}
+    }
+    return $nombre
+}
+
+function Get-ExtensionesNavegador([string]$userData, [string]$etiqueta) {
+    $res = New-Object System.Collections.ArrayList
+    if (-not (Test-Path -LiteralPath $userData)) { return @() }
+    foreach ($perfil in @(Get-ChildItem -LiteralPath $userData -Directory -ErrorAction SilentlyContinue | Where-Object { $_.Name -eq 'Default' -or $_.Name -like 'Profile *' })) {
+        $extDir = Join-Path $perfil.FullName 'Extensions'
+        if (-not (Test-Path -LiteralPath $extDir)) { continue }
+        foreach ($id in @(Get-ChildItem -LiteralPath $extDir -Directory -ErrorAction SilentlyContinue)) {
+            $ver = @(Get-ChildItem -LiteralPath $id.FullName -Directory -ErrorAction SilentlyContinue | Sort-Object Name | Select-Object -Last 1)
+            if ($ver.Count -eq 0) { continue }
+            $nombre = $id.Name
+            try {
+                $j = Get-Content -LiteralPath (Join-Path $ver[0].FullName 'manifest.json') -Raw -Encoding UTF8 | ConvertFrom-Json
+                if ($j.name) { $nombre = Resolve-ExtNombre $ver[0].FullName ([string]$j.name) }
+            } catch {}
+            $bytes = (Get-ChildItem -LiteralPath $ver[0].FullName -Recurse -File -ErrorAction SilentlyContinue | Measure-Object Length -Sum).Sum
+            [void]$res.Add((New-Object PSObject -Property @{ Origen = $etiqueta; Nombre = $nombre; MB = [math]::Round([double]$bytes / 1MB, 1) }))
+        }
+    }
+    return $res.ToArray()
+}
+
+function Get-ExtensionesVSCode {
+    $res = New-Object System.Collections.ArrayList
+    $dir = Join-Path $env:USERPROFILE '.vscode\extensions'
+    if (-not (Test-Path -LiteralPath $dir)) { return @() }
+    foreach ($e in @(Get-ChildItem -LiteralPath $dir -Directory -ErrorAction SilentlyContinue)) {
+        $nombre = $e.Name
+        try {
+            $j = Get-Content -LiteralPath (Join-Path $e.FullName 'package.json') -Raw -Encoding UTF8 | ConvertFrom-Json
+            if ($j.displayName -and -not ([string]$j.displayName).StartsWith('%')) { $nombre = [string]$j.displayName } elseif ($j.name) { $nombre = [string]$j.name }
+        } catch {}
+        $bytes = (Get-ChildItem -LiteralPath $e.FullName -Recurse -File -ErrorAction SilentlyContinue | Measure-Object Length -Sum).Sum
+        [void]$res.Add((New-Object PSObject -Property @{ Origen = 'VS Code'; Nombre = $nombre; MB = [math]::Round([double]$bytes / 1MB, 1) }))
+    }
+    return $res.ToArray()
+}
+
+# RAM que ocupan los procesos de extensiones (Chrome y Edge las separan; VS Code usa el "extension host")
+function Get-RamProcesosExt {
+    $r = @{ Chrome = 0.0; ChromeN = 0; Edge = 0.0; EdgeN = 0; Code = 0.0; CodeN = 0 }
+    foreach ($p in @(Get-CimInstance Win32_Process -Filter "Name='chrome.exe' OR Name='msedge.exe' OR Name='Code.exe'" -ErrorAction SilentlyContinue)) {
+        $cl = [string]$p.CommandLine; $mb = [double]$p.WorkingSetSize / 1MB
+        if ($p.Name -eq 'Code.exe' -and $cl -match 'extensionHost') { $r.Code += $mb; $r.CodeN++ }
+        elseif ($p.Name -eq 'chrome.exe' -and $cl -match '--extension-process') { $r.Chrome += $mb; $r.ChromeN++ }
+        elseif ($p.Name -eq 'msedge.exe' -and $cl -match '--extension-process') { $r.Edge += $mb; $r.EdgeN++ }
+    }
+    foreach ($k in @('Chrome', 'Edge', 'Code')) { $r[$k] = [math]::Round([double]$r[$k]) }
+    return $r
+}
+
+# Opcion 94: cuantas extensiones hay, cuanto ocupan y cuanta RAM usan sus procesos
+function T-Extensions {
+    Write-Section 'Extensiones de navegadores y VS Code: cuantas y cuanta RAM'
+    $todas = New-Object System.Collections.ArrayList
+    foreach ($x in @(Get-ExtensionesNavegador (Join-Path $env:LOCALAPPDATA 'Google\Chrome\User Data') 'Chrome')) { [void]$todas.Add($x) }
+    foreach ($x in @(Get-ExtensionesNavegador (Join-Path $env:LOCALAPPDATA 'Microsoft\Edge\User Data') 'Edge')) { [void]$todas.Add($x) }
+    foreach ($x in @(Get-ExtensionesVSCode)) { [void]$todas.Add($x) }
+    $ram = Get-RamProcesosExt
+    $resumen = @()
+    foreach ($o in @(@('Chrome', 'Chrome', 'ChromeN'), @('Edge', 'Edge', 'EdgeN'), @('VS Code', 'Code', 'CodeN'))) {
+        $lista = @($todas | Where-Object { $_.Origen -eq $o[0] })
+        $mbDisco = [math]::Round((($lista | Measure-Object MB -Sum).Sum), 1)
+        $resumen += New-Object PSObject -Property @{ Origen = $o[0]; Extensiones = $lista.Count; MBDisco = $mbDisco; RamProcesos = $ram[$o[1]]; Procesos = $ram[$o[2]] }
+    }
+    Write-Host ('   {0,-9} {1,12} {2,16} {3,22}' -f 'Programa', 'Extensiones', 'Tamano en disco', 'RAM de sus procesos') -ForegroundColor White
+    foreach ($r in $resumen) {
+        $txtRam = '{0} MB ({1} proc.)' -f $r.RamProcesos, $r.Procesos
+        if ($r.Procesos -eq 0) { $txtRam = 'sin procesos propios' }
+        Write-Host ('   {0,-9} {1,12} {2,13} MB {3,22}' -f $r.Origen, $r.Extensiones, $r.MBDisco, $txtRam)
+    }
+    Write-Host ''
+    Write-Host '   Top 15 extensiones por tamano en disco:' -ForegroundColor Cyan
+    foreach ($x in @($todas | Sort-Object MB -Descending | Select-Object -First 15)) { Write-Host ('     {0,8} MB  {1,-8} {2}' -f $x.MB, $x.Origen, $x.Nombre) }
+    Write-Host ''
+    Write-Host '   La RAM se mide por proceso: no hay forma fiable de atribuirla a una sola extension.' -ForegroundColor DarkGray
+    Write-Host '   Para ver cual pesa mas: Chrome o Edge > Mas herramientas > Administrador de tareas (muestra la RAM por extension).' -ForegroundColor DarkGray
+    Write-Host '   Quita las que no uses desde chrome://extensions o edge://extensions, y en VS Code desde la vista de extensiones.' -ForegroundColor DarkGray
+    $obj = New-Object PSObject -Property @{ Fecha = (Get-Date).ToString('s'); Resumen = $resumen; Top = @($todas | Sort-Object MB -Descending | Select-Object -First 15) }
+    $global:Results['Extensiones'] = $obj
+    [void](Save-Medida 'extensiones' $obj)
+}
+
+# Opcion 95: analisis de Defender fuera de horario (sin excluir carpetas)
+function T-DefenderSchedule {
+    Write-Section 'Antivirus: analisis programado fuera de horario'
+    $mp = $null; try { $mp = Get-MpPreference -ErrorAction Stop } catch {}
+    if (-not $mp) { Write-Host '  Windows Defender no responde (quiza hay otro antivirus). No se cambia nada.' -ForegroundColor Yellow; return }
+    Write-Host ('  Ahora: analisis programado a las ' + [string]$mp.ScanScheduleTime + ', solo con el equipo inactivo: ' + [bool]$mp.ScanOnlyIfIdleEnabled) -ForegroundColor White
+    $yaIdle = [bool]$mp.ScanOnlyIfIdleEnabled
+    if ([string]$mp.ScanScheduleTime -eq '03:00:00' -and $yaIdle -and [string]$mp.ScanScheduleQuickScanTime -eq '03:00:00') {
+        Write-Host '  Ya esta a las 03:00 y solo en inactividad: no hay nada que cambiar.' -ForegroundColor Green
+        return
+    }
+    if ($yaIdle) { Write-Host '  Ya viene solo en inactividad: el cambio real es la hora (de la madrugada a las 03:00, fuera del horario de trabajo).' -ForegroundColor DarkGray }
+    Write-Host '  Propuesta: analisis a las 03:00 y solo cuando el equipo no se usa.' -ForegroundColor DarkGray
+    Write-Host '  La proteccion en tiempo real NO cambia y no se excluye ninguna carpeta: la seguridad es la misma.' -ForegroundColor DarkGray
+    if ($global:DryRun) { Write-Host '  [SIM] Cambiaria el analisis programado de Defender.' -ForegroundColor DarkYellow; return }
+    if (-not (Confirm-Action 'Cambiar el analisis programado de Defender a las 03:00 y solo en inactividad?')) { Write-Host '  Sin cambios.' -ForegroundColor DarkGray; return }
+    Step 'Guardar valores actuales de Defender (para deshacer)' {
+        Save-BackupValue 'DEFENDER|ScanScheduleTime' ([string]$mp.ScanScheduleTime)
+        Save-BackupValue 'DEFENDER|ScanOnlyIfIdleEnabled' ([string][bool]$mp.ScanOnlyIfIdleEnabled)
+        if ($mp.ScanScheduleQuickScanTime) { Save-BackupValue 'DEFENDER|ScanScheduleQuickScanTime' ([string]$mp.ScanScheduleQuickScanTime) }
+    }
+    Step 'Analisis programado a las 03:00' { Set-MpPreference -ScanScheduleTime '03:00:00' }
+    Step 'Analisis solo cuando el equipo esta inactivo' { Set-MpPreference -ScanOnlyIfIdleEnabled $true }
+    Step 'Analisis rapido programado a las 03:00' { Set-MpPreference -ScanScheduleQuickScanTime '03:00:00' }
+    Write-Host '  Para deshacer: opcion 21.' -ForegroundColor DarkGray
+}
+
 function Get-MenuSecciones {
     $sim = 'APAGADO'; if ($global:DryRun) { $sim = 'ENCENDIDO' }
     $S = New-Object System.Collections.ArrayList
@@ -7990,6 +8410,11 @@ function Get-MenuSecciones {
         (New-MI '21' 'Deshacer cambios (velocidad y privacidad)'),
         (New-MI '22' 'Pruebas de rendimiento (CPU, RAM, disco)'),
         (New-MI '23' 'Inicio rapido de Windows (on / off)')))
+    [void]$S.Add(@((New-MH 'ACELERAR Y DIAGNOSTICAR'),
+        (New-MI '92' 'Disco al 100%: quien lo satura (60 s)'),
+        (New-MI '93' 'Quitar del inicio el software de relleno'),
+        (New-MI '94' 'Extensiones de navegadores y VS Code (RAM)'),
+        (New-MI '95' 'Antivirus: analisis fuera de horario')))
     [void]$S.Add(@((New-MH 'ACTUALIZAR E INSTALAR'),
         (New-MI '24' 'Instalar actualizaciones de Windows'),
         (New-MI '25' 'Actualizar todos los programas'),
@@ -8118,7 +8543,11 @@ while ($true) {
             '8'  { Invoke-Task 'Liberar espacio (hibernacion)' { M2-Hibernate } }
             '9'  { Invoke-Task 'Buscar archivos grandes' { T-BigFiles } -Simple }
             '10'  { Invoke-Task 'Quitar apps basura de fabrica' { T-Bloat } }
-            '14' { Invoke-Task 'Acelerar el equipo' { M4-Power; M4-Visual; M4-Game; M4-Speed } }
+            '14' { Invoke-Task 'Acelerar el equipo' { T-Accelerate } }
+            '92' { Invoke-Task 'Disco al 100 por ciento' { T-DiskWatch } -Simple }
+            '93' { Invoke-Task 'Quitar del inicio el software de relleno' { T-StartupJunk } -Simple }
+            '94' { Invoke-Task 'Extensiones de navegadores y VS Code' { T-Extensions } -Simple }
+            '95' { Invoke-Task 'Antivirus fuera de horario' { T-DefenderSchedule } -Simple }
             '15' { Invoke-Task 'Liberar memoria RAM' { M2-KillBloat; M2-Clipboard; M2-WorkingSets; M2-Standby } }
             '16' { Invoke-Task 'Programas que arrancan con Windows' { M4-Startup } -Simple }
             '17' { Invoke-Task 'Programas que consumen mas' { M2-Leak; M2-Priority } -Simple }
