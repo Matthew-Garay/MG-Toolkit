@@ -1,5 +1,13 @@
 # Changelog
 
+## Sin publicar
+
+- **Diagnostico de rendimiento en vivo** (opciones 1, 2 y 3): mide unos 4 segundos la paginacion de memoria y la carga del disco, y dice que proceso tiene mas actividad de archivos.
+- **Uso de RAM por aplicacion:** avisa si navegadores y VS Code consumen mas del 40 % de la RAM, y lista los 4 programas que mas usan.
+- **Equipos de 8 GB:** el limite de programas al inicio baja de 10 a 6, y la RAM de 8 GB se marca como nota (16 GB es la mejora mas notoria).
+- **SysMain y efectos visuales:** se marcan como sugerencia cuando conviene cambiarlos. Son notas: no bajan la puntuacion.
+- **Opcion 14 ahora es "Acelerar el equipo":** además de máximo rendimiento, pone el ahorro de memoria de Edge y Chrome (las pestañas inactivas dejan de ocupar RAM), evita que Chrome siga corriendo al cerrarlo, y en SSD apaga SysMain y activa TRIM. Todo se guarda y la opción 21 lo deshace.
+
 ## 2.0.0
 
 - **Numeracion nueva y ordenada:** las opciones van del 1 al 89 en el orden del menu. Antes tenian numeros sueltos (100, 57, 80...).

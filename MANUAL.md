@@ -90,7 +90,7 @@ Cuando el programa pregunta, responde:
 - **12** Buscar archivos duplicados (solo muestra la lista, no borra nada)
 
 **Velocidad**
-- **14** Máximo rendimiento
+- **14** Acelerar el equipo: plan de energía de máximo rendimiento, CPU al 100 %, efectos visuales en modo rendimiento, apps en segundo plano apagadas, ahorro de memoria en Edge y Chrome (las pestañas inactivas dejan de ocupar RAM), y en SSD: SysMain apagado y TRIM activado. Todo se guarda y la opción **21** lo deshace
 - **15** Liberar RAM
 - **16** Programas de inicio (`D 3` desactiva el 3, `A 3` lo reactiva)
 - **17** Qué programas consumen más

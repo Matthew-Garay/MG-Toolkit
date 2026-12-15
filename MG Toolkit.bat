@@ -1032,6 +1032,31 @@ function M4-Startup {
     }
 }
 
+# Cambios reales de memoria y disco. Todo queda guardado: la opcion 21 lo deshace.
+function M4-Speed {
+    Write-Section 'Acelerar: navegadores, precarga y disco'
+    # SysMain y TRIM solo se tocan si el disco de Windows es SSD (en HDD SysMain si ayuda)
+    $ssd = $false
+    try {
+        $num = (Get-Partition -DriveLetter $env:SystemDrive.Substring(0, 1) -ErrorAction Stop).DiskNumber
+        $pd  = @(Get-PhysicalDisk -ErrorAction Stop | Where-Object { [string]$_.DeviceId -eq [string]$num })
+        $ssd = ($pd.Count -gt 0 -and [string]$pd[0].MediaType -eq 'SSD')
+    } catch { $ssd = $false }
+
+    Step 'Edge: ahorro de memoria (las pestanas inactivas dejan de ocupar RAM)' { Set-RegTracked 'HKLM:\SOFTWARE\Policies\Microsoft\Edge' 'MemorySaverModeEnabled' 1 }
+    Step 'Chrome: ahorro de memoria (las pestanas inactivas dejan de ocupar RAM)' { Set-RegTracked 'HKLM:\SOFTWARE\Policies\Google\Chrome' 'HighEfficiencyModeEnabled' 1 }
+    Step 'Chrome: no sigue corriendo en segundo plano al cerrarlo' { Set-RegTracked 'HKLM:\SOFTWARE\Policies\Google\Chrome' 'BackgroundModeEnabled' 0 }
+
+    if ($ssd) {
+        Disable-ServiceTracked 'SysMain'
+        Step 'TRIM activado (el SSD borra mejor los bloques libres)' { fsutil behavior set DisableDeleteNotify 0 | Out-Null }
+    } else {
+        Write-Host '  Disco mecanico o no detectado: SysMain y TRIM se dejan como estan.' -ForegroundColor DarkGray
+    }
+    Write-Host '  Edge y Chrome toman el cambio al reiniciarlos. Edge y Chrome muestran "administrado por su organizacion": es el ajuste, no un problema.' -ForegroundColor DarkGray
+    Write-Host '  Para deshacer todo: opcion 21.' -ForegroundColor DarkGray
+}
+
 function M4-Game {
     Write-Section 'Modo Juego y prioridad de GPU'
     if (-not $global:IsWin10) { Write-Host '  El Modo Juego y la programacion de GPU son de Windows 10/11: se omiten.' -ForegroundColor DarkGray }
@@ -1388,7 +1413,7 @@ $global:NoteItems = @('Version de Windows', 'Compatibilidad con Windows 11', 'Ac
     'Errores de hardware WHEA (30 dias)', 'Programas que se cierran solos', 'Programas al inicio', 'winget (instalador de programas)',
     'Cifrado del disco (BitLocker)', 'SMBv1 (protocolo antiguo)', 'Escritorio remoto', 'Administradores del equipo', 'Cuenta Administrador integrada',
     'Cuentas sin contrasena obligatoria', 'Contrasenas que nunca caducan', 'Puertos abiertos peligrosos', 'Puertos abiertos a revisar', 'Puertos abiertos',
-    'Indice de confiabilidad')
+    'Indice de confiabilidad', 'Paginacion de memoria (en vivo)', 'Disco ocupado (en vivo)', 'Uso de RAM por aplicacion', 'SysMain (precarga)', 'Efectos visuales')
 
 function Get-CheckKind([string]$item, [string]$status) {
     if ($global:NoteItems -contains $item) { return 'Nota' }
@@ -1449,6 +1474,32 @@ function Get-BatteryHealth {
         if ($design -gt 0) { return [math]::Round($full * 100 / $design) }
     } catch {}
     return $null
+}
+
+# Lectura en vivo (unos 4 s): paginacion de memoria, carga del disco y el proceso con mas actividad de archivos
+function Get-LiveLoad {
+    try {
+        $pages = @(); $disk = @(); $act = @{}
+        for ($i = 0; $i -lt 3; $i++) {
+            $m = Get-CimInstance Win32_PerfFormattedData_PerfOS_Memory
+            $d = Get-CimInstance Win32_PerfFormattedData_PerfDisk_PhysicalDisk -Filter "Name='_Total'"
+            $pages += [double]$m.PagesPersec
+            $disk  += [double]$d.PercentDiskTime
+            foreach ($p in @(Get-CimInstance Win32_PerfFormattedData_PerfProc_Process | Where-Object { $_.Name -notin '_Total', 'Idle' })) {
+                $n = $p.Name -replace '#\d+$', ''
+                $act[$n] = [double]$act[$n] + [double]$p.IOReadBytesPersec + [double]$p.IOWriteBytesPersec
+            }
+            if ($i -lt 2) { Start-Sleep -Seconds 2 }
+        }
+        $top = $act.GetEnumerator() | Sort-Object Value -Descending | Select-Object -First 1
+        return [pscustomobject]@{
+            PagesAvg = ($pages | Measure-Object -Average).Average
+            DiskAvg  = ($disk | Measure-Object -Average).Average
+            DiskMax  = ($disk | Measure-Object -Maximum).Maximum
+            TopApp   = if ($top) { $top.Key } else { '' }
+            TopMBs   = if ($top) { [math]::Round($top.Value / 3MB, 1) } else { 0 }
+        }
+    } catch { return $null }
 }
 
 function Get-Diagnostics {
@@ -1568,6 +1619,7 @@ function Get-Diagnostics {
     $slotTip = ''; if ($slots -gt $mods.Count) { $slotTip = ' Hay ranuras libres para ampliar.' }
     if ($ramGB -lt 3.8)     { Add-Check 'Hardware' 'Memoria RAM' 'CRITICO'  $ramDet ('Muy poca RAM: ampliar a 8 GB como minimo.' + $slotTip) }
     elseif ($ramGB -lt 7.5) { Add-Check 'Hardware' 'Memoria RAM' 'ATENCION' $ramDet ('Se recomiendan 8 GB o mas (16 GB para uso exigente).' + $slotTip) }
+    elseif ($ramGB -lt 12)  { Add-Check 'Hardware' 'Memoria RAM' 'INFO' $ramDet ('Con navegador y VS Code abiertos, ' + [math]::Round($ramGB) + ' GB se quedan cortos. Si hay ranura libre, 16 GB es la mejora mas notoria.' + $slotTip) }
     else                    { Add-Check 'Hardware' 'Memoria RAM' 'OK' $ramDet }
 
     $sysDisk = $null
@@ -1684,8 +1736,40 @@ function Get-Diagnostics {
     if ($planName -match 'ahorro|saver') { Add-Check 'Rendimiento' 'Plan de energia' 'ATENCION' $planName 'El modo ahorro limita el procesador: usar la opcion 14 (maximo rendimiento).' }
     else { Add-Check 'Rendimiento' 'Plan de energia' 'OK' $planName }
     $st = @(Get-StartupEntries | Where-Object { $_.Estado -eq 'Activo' }).Count
-    if ($st -gt 10) { Add-Check 'Rendimiento' 'Programas al inicio' 'ATENCION' ([string]$st + ' programas arrancan con Windows') 'Desactivar los innecesarios con la opcion 16.' }
+    $stMax = 10; if ($ramGB -lt 12) { $stMax = 6 }
+    if ($st -gt $stMax) { Add-Check 'Rendimiento' 'Programas al inicio' 'ATENCION' ([string]$st + ' programas arrancan con Windows (en ' + [math]::Round($ramGB) + ' GB de RAM conviene no pasar de ' + $stMax + ')') 'Desactivar los innecesarios con la opcion 16.' }
     else { Add-Check 'Rendimiento' 'Programas al inicio' 'OK' ([string]$st + ' programas arrancan con Windows') }
+
+    # En vivo: se mide unos 4 segundos
+    $live = Get-LiveLoad
+    if ($live) {
+        $pg = [math]::Round($live.PagesAvg)
+        if ($live.PagesAvg -ge 1000)    { Add-Check 'Rendimiento' 'Paginacion de memoria (en vivo)' 'ATENCION' ($pg.ToString('N0') + ' paginas/s: la RAM esta llena y Windows usa el disco como memoria') 'Cerrar navegadores y programas que no uses (ver "Uso de RAM por aplicacion"). Ampliar la RAM es la solucion de fondo.' }
+        elseif ($live.PagesAvg -ge 300) { Add-Check 'Rendimiento' 'Paginacion de memoria (en vivo)' 'INFO' ($pg.ToString('N0') + ' paginas/s: la memoria esta al limite') 'Si se nota lento, cerrar programas que no uses.' }
+        else                            { Add-Check 'Rendimiento' 'Paginacion de memoria (en vivo)' 'OK' ($pg.ToString('N0') + ' paginas/s') }
+        $dk = [math]::Round($live.DiskAvg)
+        $quien = 'Mas actividad de archivos: ' + $live.TopApp + ' (' + $live.TopMBs.ToString('N1') + ' MB/s)'
+        if ($live.DiskAvg -ge 80)       { Add-Check 'Rendimiento' 'Disco ocupado (en vivo)' 'ATENCION' ('Disco al ' + $dk + ' % en promedio (pico ' + [math]::Round($live.DiskMax) + ' %). ' + $quien) 'Si sube junto con la paginacion, la causa es la RAM llena: cerrar apps. Si lo causa un antivirus, el indexado o una actualizacion, esperar a que termine.' }
+        elseif ($live.DiskAvg -ge 40)   { Add-Check 'Rendimiento' 'Disco ocupado (en vivo)' 'INFO' ('Disco al ' + $dk + ' % en promedio. ' + $quien) 'Normal si algo se esta guardando o cargando.' }
+        else                            { Add-Check 'Rendimiento' 'Disco ocupado (en vivo)' 'OK' ('Disco al ' + $dk + ' % en promedio') }
+    }
+
+    # Uso de RAM por aplicacion: navegadores y VS Code suelen ser los que mas consumen
+    $grp = @(Get-Process | Group-Object Name | ForEach-Object { [pscustomobject]@{ App = $_.Name; MB = [math]::Round((($_.Group | Measure-Object WorkingSet64 -Sum).Sum) / 1MB) } } | Sort-Object MB -Descending)
+    $navMB = 0; $codeMB = 0
+    foreach ($g in $grp) {
+        if (@('chrome', 'msedge', 'firefox', 'opera', 'brave', 'vivaldi') -contains $g.App) { $navMB += $g.MB }
+        if ($g.App -eq 'Code') { $codeMB = $g.MB }
+    }
+    $tops = (@($grp | Select-Object -First 4 | ForEach-Object { $_.App + ' ' + $_.MB + ' MB' })) -join ', '
+    $resumen = 'Navegadores ' + $navMB + ' MB, VS Code ' + $codeMB + ' MB, de ' + [math]::Round($ramGB) + ' GB. Mas: ' + $tops
+    if (($navMB + $codeMB) -ge 0.4 * $ramGB * 1024) { Add-Check 'Rendimiento' 'Uso de RAM por aplicacion' 'ATENCION' $resumen 'Usar un solo navegador, cerrar pestanas y ventanas que no uses, y desactivar extensiones pesadas de VS Code.' }
+    else { Add-Check 'Rendimiento' 'Uso de RAM por aplicacion' 'INFO' $resumen }
+
+    $sm = Get-Service -Name SysMain -ErrorAction SilentlyContinue
+    if ($sm -and $sm.Status -eq 'Running') { Add-Check 'Rendimiento' 'SysMain (precarga)' 'INFO' 'Activo: precarga apps en la RAM y escribe en el disco' 'En un SSD aporta poco: ponerlo en Manual desde Velocidad > Servicios sin uso. En un disco mecanico (HDD) conviene dejarlo.' }
+    $vfx = (Get-ItemProperty -Path 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Explorer\VisualEffects' -Name VisualFXSetting -ErrorAction SilentlyContinue).VisualFXSetting
+    if ($ramGB -lt 12 -and $vfx -ne 2 -and $vfx -ne 3) { Add-Check 'Rendimiento' 'Efectos visuales' 'INFO' 'Animaciones activadas (Windows decide)' 'Con poca RAM conviene "mejor rendimiento": opcion "Quitar efectos visuales pesados" de Velocidad.' }
 
     # ------------------------- INTERNET -------------------------
     $ping = Test-Connection -ComputerName 1.1.1.1 -Count 2 -Quiet -ErrorAction SilentlyContinue
@@ -7896,7 +7980,7 @@ function Get-MenuSecciones {
         (New-MI '12' 'Buscar archivos duplicados'),
         (New-MI '13' 'Borrar cache de Teams y Outlook')))
     [void]$S.Add(@((New-MH 'VELOCIDAD'),
-        (New-MI '14' 'Poner en maximo rendimiento'),
+        (New-MI '14' 'Acelerar el equipo (rendimiento, navegadores, disco)'),
         (New-MI '15' 'Liberar memoria RAM'),
         (New-MI '16' 'Programas que arrancan con Windows'),
         (New-MI '17' 'Ver que programas consumen mas'),
@@ -8034,7 +8118,7 @@ while ($true) {
             '8'  { Invoke-Task 'Liberar espacio (hibernacion)' { M2-Hibernate } }
             '9'  { Invoke-Task 'Buscar archivos grandes' { T-BigFiles } -Simple }
             '10'  { Invoke-Task 'Quitar apps basura de fabrica' { T-Bloat } }
-            '14' { Invoke-Task 'Maximo rendimiento' { M4-Power; M4-Visual; M4-Game } }
+            '14' { Invoke-Task 'Acelerar el equipo' { M4-Power; M4-Visual; M4-Game; M4-Speed } }
             '15' { Invoke-Task 'Liberar memoria RAM' { M2-KillBloat; M2-Clipboard; M2-WorkingSets; M2-Standby } }
             '16' { Invoke-Task 'Programas que arrancan con Windows' { M4-Startup } -Simple }
             '17' { Invoke-Task 'Programas que consumen mas' { M2-Leak; M2-Priority } -Simple }
