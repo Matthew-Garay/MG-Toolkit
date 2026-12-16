@@ -93,7 +93,13 @@ Cuando el programa pregunta, responde:
 
 **Velocidad**
 - **92** Acelerar inteligente: ver arriba, en "Hacer todo"
-- **14** Máximo rendimiento
+- **14** Acelerar el equipo: mide el equipo **antes**, aplica los cambios y vuelve a medir **después** (con la misma prueba de rendimiento de la opción 22). Cambios: plan de máximo rendimiento, CPU al 100 %, efectos visuales en modo rendimiento, apps en segundo plano apagadas, ahorro de memoria en Edge y Chrome (las pestañas inactivas dejan de ocupar RAM), Chrome sin seguir en segundo plano, y entrega de actualizaciones solo desde Microsoft (no usa tu red para pasarlas a otras PCs). En **SSD**: SysMain apagado y TRIM activado. En **disco mecánico (HDD)**: la búsqueda de Windows pasa a manual. Todo se guarda y la opción **21** lo deshace. Edge y Chrome muestran "administrado por su organización": es el ajuste, no un problema
+
+**Acelerar y diagnosticar** (nuevas)
+- **94** Disco al 100 %: mide 60 segundos, cada segundo muestra el % de disco, la paginación de memoria y el proceso con más actividad. Guarda un reporte de texto en el Escritorio y da un veredicto: si la paginación es alta, la causa es la RAM llena; si no, el proceso que más E/S usa (ojo: la E/S por proceso también cuenta comunicación interna, por eso se mira junto con la paginación)
+- **95** Quitar del inicio el software de relleno conocido (asistentes de navegador, actualizadores de Adobe, CCleaner, Spotify). Pide confirmación. Se deshace con **21**
+- **96** Extensiones de Chrome, Edge y VS Code: cuántas hay, cuánto ocupan en disco y cuánta RAM usan sus procesos. La RAM por extensión individual la muestra el Administrador de tareas de Chrome o Edge
+- **97** Antivirus fuera de horario: Defender analiza a las 03:00 y solo con el equipo inactivo. No cambia la protección en tiempo real y no excluye carpetas. Se deshace con **21**
 - **15** Liberar RAM
 - **16** Programas de inicio (`D 3` desactiva el 3, `A 3` lo reactiva)
 - **17** Qué programas consumen más
@@ -290,7 +296,7 @@ Para ejecutar una opción concreta sin pasar por el menú:
 "MG Toolkit.bat" --opcion 5 --dry-run
 ```
 
-El programa ejecuta esa opción, espera a que pulses ENTER y se cierra. Con `--dry-run` no cambia nada. Los números válidos son los del menú (1 a 92, sin el 0).
+El programa ejecuta esa opción, espera a que pulses ENTER y se cierra. Con `--dry-run` no cambia nada. Los números válidos son los del menú (1 a 97, sin el 0).
 
 ### Resumen de argumentos
 
