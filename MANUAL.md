@@ -270,22 +270,25 @@ Una vez por semana borra temporales y hace un análisis rápido de virus, sin ce
 - **No hay internet después de la opción 65:** reinicia el equipo.
 - **La RAM se vuelve a llenar:** es normal, Windows la usa como caché. Si el equipo va lento, el informe dirá si falta RAM.
 
-## 9. Interfaz gráfica y línea de comandos (nuevo en v1.4)
+## 9. La ventana y la línea de comandos
 
-### Interfaz gráfica
+### La ventana
 
-Abre el programa con `"MG Toolkit.bat" --gui`. La ventana tiene:
+Es lo que se abre con doble clic en `MG Toolkit.bat`. Sigue el tema claro u oscuro de Windows.
 
 | Zona | Qué hace |
 |---|---|
-| Lista izquierda | Secciones del menú. "Todas las opciones" muestra el conjunto completo. |
-| Buscador | Filtra por texto del nombre de la opción o por su número. |
-| Tabla | Número, descripción y sección de cada opción. Doble clic ejecuta la opción. |
-| Ejecutar opción | Abre la herramienta en su propia ventana de consola. Las preguntas se responden ahí. |
-| Ejecutar en simulación | Igual que la anterior, pero sin hacer cambios (equivale a `--dry-run`). |
-| Ver manual / Abrir informes | Abren `MANUAL.md` y la carpeta `MG Toolkit - Informes` del Escritorio. |
+| Inicio | Espacio libre, RAM en uso y la puntuación del último análisis. Debajo, las tres formas de empezar: **Dejar al 100%**, **Solo revisar** y **Acelerar inteligente**. Un clic en cualquiera la abre. |
+| Secciones (izquierda) | Las mismas del menú de consola, con cuántas herramientas tiene cada una. |
+| Lista | Cada herramienta con su número y una línea que explica qué hace (sale de este manual: si `MANUAL.md` no está junto al `.bat`, la lista muestra solo los títulos). Doble clic o `Enter` la abre. |
+| Buscador | Busca en títulos y descripciones sin importar los acentos: *bateria* encuentra *Batería*. Si escribes un número y pulsas `Enter`, abre esa opción. `Esc` lo borra; `Ctrl+F` vuelve a él. |
+| Ejecutar | Abre la herramienta en su propia ventana de consola; si pregunta algo, se responde ahí. La ventana principal sigue abierta para elegir otra. |
+| Probar sin cambiar nada | Igual, en modo simulación (`--dry-run`): muestra lo que haría, sin aplicarlo. |
+| Pie | Carpeta de informes, este manual y **Menú de consola** (cierra la ventana y abre el menú de texto de siempre). |
 
-La interfaz no duplica la lógica: cada botón lanza la misma opción que el menú de consola.
+La ventana no duplica la lógica: cada herramienta es la misma opción del menú de consola. Las opciones 86 a 89 (simulación, informes, opciones avanzadas y manual) son botones de la ventana o solo existen en la consola.
+
+**Ventana de progreso** (opciones 1, 3 y 92): muestra el paso actual, el porcentaje y cada acción con un punto de color: verde, salió bien; ámbar, aviso; rojo, error; azul, el programa espera una respuesta en la consola. Cerrarla mientras trabaja equivale a *Cancelar*. Al terminar muestra el resultado y los botones **Abrir informe** y **Ver registro**.
 
 ### Ejecutar una sola opción
 
@@ -302,8 +305,8 @@ El programa ejecuta esa opción, espera a que pulses ENTER y se cierra. Con `--d
 
 | Argumento | Efecto |
 |---|---|
-| (ninguno) | Menú de consola. |
-| `--gui` | Interfaz gráfica. |
+| (ninguno) | La ventana (doble clic). |
+| `--consola` | Menú de consola. |
 | `--opcion N` | Ejecuta la opción N y sale. |
 | `--dry-run` | Modo simulación: muestra lo que haría, sin cambiar nada. |
 | `--mantenimiento` | Mantenimiento semanal sin menú (lo usa la tarea programada). |

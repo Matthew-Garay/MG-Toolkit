@@ -2,7 +2,7 @@
 
 **Mantenimiento, reparación y optimización de Windows en un solo archivo** · Creado por **Matthew Garay**
 
-MG Toolkit reúne en un solo `MG Toolkit.bat` lo que hace un técnico de soporte con una PC: limpiar, acelerar, reparar Windows, buscar virus y malware escondido, respaldar, actualizar y diagnosticar. Funciona en **Windows 7, 8, 8.1, 10 y 11**, en consola o con interfaz gráfica.
+MG Toolkit reúne en un solo `MG Toolkit.bat` lo que hace un técnico de soporte con una PC: limpiar, acelerar, reparar Windows, buscar virus y malware escondido, respaldar, actualizar y diagnosticar. Funciona en **Windows 7, 8, 8.1, 10 y 11**, con una ventana sencilla o desde la consola.
 
 Solo usa herramientas que ya trae Windows (DISM, SFC, CHKDSK, Microsoft Defender, robocopy, pnputil, winget). No instala nada por su cuenta, y todo lo que cambia se puede deshacer.
 
@@ -12,22 +12,22 @@ Solo usa herramientas que ya trae Windows (DISM, SFC, CHKDSK, Microsoft Defender
 
 1. Descarga el proyecto: botón verde **Code** → **Download ZIP**, y descomprímelo.
 2. Haz doble clic en `MG Toolkit.bat` y acepta los permisos de administrador.
-3. Escribe el número de una opción y pulsa `ENTER`.
+3. Se abre la ventana: muestra el estado del equipo y por dónde empezar. Elige una sección a la izquierda o escribe en el buscador lo que necesitas (*disco*, *virus*, *impresora*) o el número de una opción.
 
-¿No sabes por dónde empezar? Escribe **1** (*Dejar al 100%*): revisa el equipo, lo arregla y, si hace falta, reinicia y sigue solo.
+¿No sabes por dónde empezar? **Dejar al 100%** (opción 1): revisa el equipo, lo arregla y, si hace falta, reinicia y sigue solo.
 
-¿Primera vez en un equipo? Activa el **modo simulación** (opción **86**) para ver lo que haría sin cambiar nada.
+¿Primera vez en un equipo? Usa **Probar sin cambiar nada**: muestra lo que haría cada herramienta, sin aplicarlo.
 
 ## Formas de usarlo
 
 | Cómo | Comando | Para qué |
 |---|---|---|
-| Menú de consola | doble clic en `MG Toolkit.bat` | Todas las opciones en 3 columnas |
-| Interfaz gráfica | `"MG Toolkit.bat" --gui` | Secciones, buscador y botones para ejecutar o simular |
+| Ventana | doble clic en `MG Toolkit.bat` | Estado del equipo, secciones con una explicación de cada herramienta, buscador y botones para ejecutar o probar sin cambiar nada |
+| Menú de consola | `"MG Toolkit.bat" --consola`, o el botón *Menú de consola* de la ventana | Todas las opciones en 3 columnas, por número |
 | Una sola opción | `"MG Toolkit.bat" --opcion 5` | Ejecuta esa opción y se cierra (útil en scripts) |
 | Simulación | `"MG Toolkit.bat" --dry-run` | Muestra lo que haría, sin cambiar nada (se combina con `--opcion`) |
 
-Mientras corre una tarea, **Ctrl+C la cancela** y vuelves al menú. Las opciones 1, 3 y 92 abren además una **ventana de progreso** con cada paso en vivo y un botón Cancelar.
+Mientras corre una tarea, **Ctrl+C la cancela** y vuelves al menú. Las opciones 1, 3 y 92 abren además una **ventana de progreso** con cada paso en vivo (en verde lo que salió bien, en ámbar los avisos y en rojo los errores), un botón Cancelar y, al terminar, *Abrir informe*.
 
 ## Qué opción usar
 

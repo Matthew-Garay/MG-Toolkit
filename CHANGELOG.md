@@ -1,6 +1,13 @@
 # Changelog
 
-## Sin publicar
+## 2.5.0
+
+- **Ventana nueva, y se abre con doble clic.** Página de inicio con el estado del equipo (espacio libre, RAM y última puntuación) y las tres formas de empezar. Secciones con su número de herramientas, y cada herramienta con una línea que explica qué hace, tomada del manual. Buscador sin importar acentos: un número + `Enter` abre esa opción. Botón **Probar sin cambiar nada**. Tema claro u oscuro según Windows, texto nítido en pantallas con escala y misma paleta que el informe HTML. El menú de texto sigue a un clic (*Menú de consola*) o con `--consola`.
+- **Ventana de progreso rediseñada:** porcentaje grande, barra fina, cada acción con un punto de color (bien, aviso, error, pregunta pendiente), resultado final en color y botones **Abrir informe** y **Ver registro**. Cerrarla mientras trabaja cancela la tarea en vez de dejarla huérfana.
+- **Correcciones:** la ventana anterior listaba la opción 86 (simulación), que desde ahí no hacía nada, y la 88 (submenú de consola); en Windows 7 (PowerShell 2.0) `[pscustomobject]` dejaba sin ordenar la lista de programas por RAM.
+- **Verificación:** el CI de GitHub ahora corre las 64 pruebas (antes solo revisaba la sintaxis) y hay pruebas nuevas para la ventana.
+
+## Sin publicar (incluido en 2.5.0)
 
 - **Diagnostico de rendimiento en vivo** (opciones 1, 2 y 3): mide unos 4 segundos la paginacion de memoria y la carga del disco, y dice que proceso tiene mas actividad de archivos.
 - **Uso de RAM por aplicacion:** avisa si navegadores y VS Code consumen mas del 40 % de la RAM, y lista los 4 programas que mas usan.

@@ -39,3 +39,6 @@ jobs:
             throw ('Opciones sin mencion en MANUAL.md: ' + ($faltan -join ', '))
           }
           Write-Host ('Opciones revisadas: ' + $ids.Count)
+      - name: Pruebas
+        shell: powershell
+        run: powershell -NoProfile -ExecutionPolicy Bypass -File tests\Run-Tests.ps1
