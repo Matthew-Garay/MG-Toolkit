@@ -1,9 +1,20 @@
 # Changelog
 
-## Sin publicar (rediseño v3, fase 0)
+## Sin publicar (rediseño v3, fases 0 y 1)
 
-- Pruebas nuevas, sin cambios de comportamiento: deshacer ida y vuelta, respaldo del primer valor, simulación y carpetas (uniones y antigüedad).
-- Fallos conocidos documentados en `tests/Pendientes.Tests.ps1`: se muestran como PENDIENTE y no cuentan como fallo. Cubren la opción 17, la opción 21, HVCI, la ruta con apóstrofo, la contraseña en `cmdkey`, el borrado silencioso de claves Wi-Fi, las uniones, la carpeta de instalación y `Import-Clixml`.
+- **Seguridad (fase 1):**
+  - La tarea semanal (opción 85) ya no ejecuta una copia en `ProgramData\MGToolkit` si esa carpeta pertenece a otro usuario o si los usuarios normales pueden escribir en ella. Se arregla al programarla.
+  - Los datos de `ProgramData` (historial, estado de reanudación, velocidad) solo se leen si la carpeta es segura.
+  - La ruta del `.bat` ya no se pone entre comillas simples en la línea de elevación: funciona con rutas como `O'Neil`.
+  - La opción 17 (ver consumo) ya no cambia la prioridad de primer plano de Windows. Antes la cambiaba sin dejar respaldo.
+  - La opción 21 (deshacer) ahora también devuelve la prioridad, los servicios y el tipo de inicio de los programas de inicio que desactivó.
+  - La integridad de memoria (HVCI) sale de las acciones automáticas. El hallazgo de VBS pasa de "arreglable" a "nota": MG Toolkit no la apaga.
+  - La contraseña de una carpeta de red se guarda con `CredWrite` en vez de `cmdkey /pass:`, así no aparece en la línea de comandos.
+  - Si no se pueden borrar los archivos con claves Wi-Fi exportadas, el programa lo avisa en pantalla en vez de callar.
+  - Limpiar carpetas temporales no entra en las uniones (carpetas enlazadas) ni las borra.
+- **Pruebas:** 83 pruebas (antes 64), 0 fallos, 1 pendiente. Las nuevas cubren deshacer, simulación, carpetas, la elevación, HVCI, la credencial de red y la validación de `ProgramData`.
+- **Probado solo en este equipo, sin administrador:** las pruebas de carpeta de instalación comprueban una carpeta del usuario normal; la protección de `ProgramData` que aplica permisos (`Set-InstallDirSafe`), la tarea semanal y la escritura de la credencial en una sesión elevada no se han probado en Windows real.
+- **Pendiente:** la opción 21 aún no guarda la energía, los efectos visuales ni los juegos antes de cambiarlos; siguen con valores fijos. Queda en `tests/Pendientes.Tests.ps1`, que muestra el fallo como PENDIENTE y no cuenta como error.
 
 ## 2.5.0
 

@@ -102,13 +102,13 @@ Cuando el programa pregunta, responde:
 - **97** Antivirus fuera de horario: Defender analiza a las 03:00 y solo con el equipo inactivo. No cambia la protección en tiempo real y no excluye carpetas. Se deshace con **21**
 - **15** Liberar RAM
 - **16** Programas de inicio (`D 3` desactiva el 3, `A 3` lo reactiva)
-- **17** Qué programas consumen más
+- **17** Qué programas consumen más (solo mira: no cambia nada)
 - **18** Servicios sin uso (`3 M` manual, `3 D` deshabilitar, `3 A` volver a automático)
 - **19** Quitar telemetría, anuncios y molestias. Muestra qué está activo y eliges qué quitar:
   telemetría y recolección de datos · anuncios, sugerencias y apps que se instalan solas · búsqueda de Bing en el menú Inicio · Copilot y Recall · widgets, noticias y chat · grabación de juegos en segundo plano · Edge en segundo plano y sus sugerencias · aviso de Teclas especiales y extensiones de archivo ocultas.
   Guarda el valor original de cada ajuste y **21** lo deja exactamente como estaba. No toca el antivirus, Windows Update, la Tienda ni el informe de errores
 - **20** Medir velocidad del disco (LENTO = disco mecánico)
-- **21** **Deshacer** los cambios de velocidad y de privacidad
+- **21** **Deshacer** los cambios de velocidad y de privacidad. La prioridad, los servicios y el inicio vuelven a su valor anterior; la energía, los efectos visuales y los juegos vuelven a valores fijos de Windows, porque no se guardan antes de cambiarlos
 - **22** Pruebas de rendimiento: procesador (un núcleo y todos), memoria RAM (velocidad y tiempo de respuesta) y disco. Da un **índice MG** comparable entre equipos (1000 = laptop de gama media de 2023 con Ryzen 5 y DDR5) y una tabla con todos los equipos medidos
 - **23** Inicio rápido de Windows: activarlo o desactivarlo (desactivado, "Apagar" apaga del todo)
 

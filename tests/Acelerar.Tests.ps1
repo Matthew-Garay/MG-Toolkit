@@ -72,7 +72,7 @@ Test-Case 'Disco casi lleno es arreglable' {
 }
 Test-Case 'VBS solo en CPU antigua' {
     $b = @(Get-Bottlenecks (New-Facts @{ VbsRunning = $true; CpuName = 'Intel(R) Core(TM) i7-7700HQ CPU @ 2.80GHz' }) | Where-Object { $_.Id -eq 'vbs' })
-    Assert-Equal 'Arreglable' $b[0].Tipo
+    Assert-Equal 'Nota' $b[0].Tipo 'VBS no se apaga desde MG Toolkit: es solo una nota'
     Assert-True (-not ((Get-BIds @{ VbsRunning = $true; CpuName = '12th Gen Intel(R) Core(TM) i5-1235U' }) -contains 'vbs')) 'moderna'
 }
 Test-Case 'Ahorro de energia vs procesador frenado' {
@@ -133,7 +133,7 @@ Test-Case 'Antes/despues: sin dato, peor e igual' {
 function Get-PA($perfil, $over, $ids) { return @(Get-ProfileActions $perfil (New-Facts $over) @($ids | ForEach-Object { New-Object PSObject -Property @{ Id = $_ } })) }
 Test-Case 'PC vieja con HDD y 4 GB' {
     $a = Get-PA 'Vieja' @{ SystemDiskType = 'HDD'; RamGB = 4 } @('tasks', 'vbs')
-    Assert-Equal 'power,visual,telemetry,sysmain,wsearch,tasks,vbs,startup,pagefile,defrag' ($a -join ',')
+    Assert-Equal 'power,visual,telemetry,sysmain,wsearch,tasks,startup,pagefile,defrag' ($a -join ',')
 }
 Test-Case 'PC vieja con Outlook no retrasa la busqueda' { Assert-True (-not ((Get-PA 'Vieja' @{ SystemDiskType = 'HDD'; HasOutlook = $true } @()) -contains 'wsearch')) }
 Test-Case 'Laptop pregunta por efectos y no toca SysMain' {
