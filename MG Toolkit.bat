@@ -1,18 +1,19 @@
 <# : NO BORRAR ESTA LINEA - parte batch que lanza el programa en PowerShell
 @echo off
 title MG Toolkit - Herramientas de Limpieza y Optimizacion de Windows
+set "OPT_SELF=%~f0"
+set "OPT_ARGS=%*"
 net session >nul 2>&1
 if %errorlevel% neq 0 (
     echo Solicitando permisos de administrador...
+    rem La ruta y los argumentos van por variables de entorno para no romper con comillas simples en la ruta
     if "%~1"=="" (
-        powershell -NoProfile -Command "Start-Process -FilePath '%~f0' -Verb RunAs"
+        powershell -NoProfile -Command "Start-Process -FilePath $env:OPT_SELF -Verb RunAs"
     ) else (
-        powershell -NoProfile -Command "Start-Process -FilePath '%~f0' -ArgumentList '%*' -Verb RunAs"
+        powershell -NoProfile -Command "Start-Process -FilePath $env:OPT_SELF -ArgumentList $env:OPT_ARGS -Verb RunAs"
     )
     exit /b
 )
-set "OPT_SELF=%~f0"
-set "OPT_ARGS=%*"
 powershell -NoProfile -ExecutionPolicy Bypass -Command "iex ([IO.File]::ReadAllText($env:OPT_SELF))"
 if errorlevel 1 if /i not "%~1"=="--mantenimiento" pause
 exit /b
@@ -643,7 +644,9 @@ function Clear-Folder([string]$desc, [string[]]$paths, [string]$filter = '*', [i
     $roots = @($roots | Select-Object -Unique)
     $files = @()
     foreach ($r in $roots) {
-        $files += @(Get-ChildItem -LiteralPath $r -Filter $filter -Recurse:(-not $NoRecurse) -Force -File -ErrorAction SilentlyContinue)
+        # Los puntos de reenlace (uniones, enlaces simbolicos) no se siguen: lo que hay detras es de otra carpeta
+        $files += @(Get-ChildItem -LiteralPath $r -Filter $filter -Recurse:(-not $NoRecurse) -Force -File -ErrorAction SilentlyContinue |
+            Where-Object { -not ($_.Attributes -band [IO.FileAttributes]::ReparsePoint) })
     }
     if ($olderDays -gt 0) {
         $lim = (Get-Date).AddDays(-$olderDays)
@@ -669,6 +672,7 @@ function Clear-Folder([string]$desc, [string[]]$paths, [string]$filter = '*', [i
     if ($filter -eq '*') {
         foreach ($r in $roots) {
             Get-ChildItem -LiteralPath $r -Directory -Recurse -Force -ErrorAction SilentlyContinue |
+                Where-Object { -not ($_.Attributes -band [IO.FileAttributes]::ReparsePoint) } |
                 Sort-Object { $_.FullName.Length } -Descending |
                 ForEach-Object {
                     if (-not (Get-ChildItem -LiteralPath $_.FullName -Force -ErrorAction SilentlyContinue)) {
@@ -918,12 +922,11 @@ function M2-KillBloat {
 }
 
 function M2-ForegroundBoost {
-    Step 'Dar mas tiempo de CPU al programa en primer plano' { Set-Reg 'HKLM:\SYSTEM\CurrentControlSet\Control\PriorityControl' 'Win32PrioritySeparation' 38 }
+    Step 'Dar mas tiempo de CPU al programa en primer plano' { Set-RegTracked 'HKLM:\SYSTEM\CurrentControlSet\Control\PriorityControl' 'Win32PrioritySeparation' 38 }
 }
 
 function M2-Priority {
     Write-Section 'Prioridad de procesos'
-    M2-ForegroundBoost
     $apps = @(Get-Process | Where-Object { $_.MainWindowTitle -and $_.Id -ne $PID -and $_.ProcessName -ne 'explorer' } | Sort-Object WorkingSet64 -Descending)
     if ($apps.Count -eq 0) { return }
     Write-Host ''
@@ -1294,10 +1297,10 @@ function M4-Startup {
             if ((@('D', 'A', 'V')) -contains ($cmd) -and ($n -lt 1 -or $n -gt $entries.Count)) { continue }
             if ((@('TD', 'TA')) -contains ($cmd) -and ($n -lt 1 -or $n -gt $tasks.Count)) { continue }
             switch ($cmd) {
-                'D'  { $e = $entries[$n - 1]; Step ('Desactivar inicio: ' + $e.Nombre) { Set-StartupApproved $e $false } }
+                'D'  { $e = $entries[$n - 1]; Step ('Desactivar inicio: ' + $e.Nombre) { Save-BackupValue ('INICIO|' + $e.Nombre) 'Activo'; Set-StartupApproved $e $false } }
                 'A'  { $e = $entries[$n - 1]; Step ('Activar inicio: ' + $e.Nombre) { Set-StartupApproved $e $true } }
                 'V'  { Write-Host ('  ' + $entries[$n - 1].Comando) -ForegroundColor Yellow; Wait-Enter }
-                'TD' { $t = $tasks[$n - 1]; Step ('Desactivar tarea: ' + $t.TaskName) { Disable-ScheduledTask -TaskPath $t.TaskPath -TaskName $t.TaskName -ErrorAction Stop | Out-Null } }
+                'TD' { $t = $tasks[$n - 1]; Disable-TaskTracked ($t.TaskPath + $t.TaskName) }
                 'TA' { $t = $tasks[$n - 1]; Step ('Activar tarea: ' + $t.TaskName) { Enable-ScheduledTask -TaskPath $t.TaskPath -TaskName $t.TaskName -ErrorAction Stop | Out-Null } }
             }
         }
@@ -1398,6 +1401,8 @@ function M4-Services {
             $name = $svcs[$n - 1][0]
             $type = 'Manual'; if ($m -eq 'D') { $type = 'Disabled' } elseif ($m -eq 'A') { $type = 'Automatic' }
             Step ('Servicio ' + $name + ' -> ' + $type) {
+                $antes = Get-SvcStartMode $name
+                if ($antes) { Save-BackupValue ('SERVICIO|' + $name) $antes }
                 if ($type -eq 'Disabled') { Stop-Service -Name $name -Force -ErrorAction SilentlyContinue }
                 Set-Service -Name $name -StartupType $type -ErrorAction Stop
             }
@@ -1457,7 +1462,7 @@ function Get-Bottlenecks([hashtable]$facts) {
     if ($rated -gt 0 -and $conf -gt 0 -and $conf -lt $rated * 0.9) { $out += & $mk 'ramxmp' 'Nota' 'ATENCION' 'Velocidad de la RAM' ('La RAM trabaja a ' + $conf + ' MHz y soporta ' + $rated + ' MHz') 'Activar XMP/DOCP/EXPO en la BIOS, si el procesador admite esa velocidad' }
     if ([int]$f.RamModules -eq 1 -and [int]$f.RamSlots -ge 2) { $out += & $mk 'ramch' 'Nota' 'ATENCION' 'Doble canal de RAM' 'Tiene un solo modulo de RAM y ranuras libres' 'Agregar un segundo modulo igual (doble canal): se nota mucho con graficos integrados' }
     if ($null -ne $f.SystemFreePct -and [int]$f.SystemFreePct -ge 0 -and [int]$f.SystemFreePct -lt 10) { $out += & $mk 'ssdfull' 'Arreglable' 'CRITICO' 'Disco casi lleno' ('Solo queda ' + $f.SystemFreePct + '% libre en ' + $env:SystemDrive) 'Liberar espacio: papelera, cache de Windows Update y componentes viejos' }
-    if ($f.VbsRunning -and (Test-OldCpu $f.CpuName)) { $out += & $mk 'vbs' 'Arreglable' 'ATENCION' 'Integridad de memoria (VBS)' 'Esta activa en un procesador antiguo y le quita velocidad' 'Apagarla (pregunta antes; la opcion 21 la vuelve a activar)' }
+    if ($f.VbsRunning -and (Test-OldCpu $f.CpuName)) { $out += & $mk 'vbs' 'Nota' 'ATENCION' 'Integridad de memoria (VBS)' 'Esta activa en un procesador antiguo y le puede quitar velocidad' 'MG Toolkit no la apaga: protege contra drivers maliciosos. Si la velocidad te importa mas, decidelo tu en la configuracion de Windows' }
     if ($f.PowerSaver) { $out += & $mk 'power' 'Arreglable' 'ATENCION' 'Plan de energia' 'El plan de ahorro de energia limita el procesador' 'Cambiar a alto rendimiento' }
     if ($null -ne $f.CpuPerfPct -and [int]$f.CpuPerfPct -ge 0 -and [int]$f.CpuPerfPct -lt 70 -and -not $f.PowerSaver) { $out += & $mk 'throttle' 'Nota' 'ATENCION' 'Procesador frenado' ('Con carga solo llega al ' + $f.CpuPerfPct + '% de su velocidad') 'Revisar ventiladores, polvo y pasta termica, y usar el cargador original' }
     $t = @($f.UpdaterTasks | Where-Object { $_ }).Count
@@ -1609,14 +1614,6 @@ function Set-WSearchDelayed {
     }
 }
 
-function Disable-MemoryIntegrity {
-    Write-Host '  La integridad de memoria protege contra drivers maliciosos. En procesadores antiguos los frena.' -ForegroundColor DarkGray
-    Write-Host '  Se vuelve a activar con la opcion 21.' -ForegroundColor DarkGray
-    if (-not (Confirm-Action 'Apagar la integridad de memoria? (necesita reiniciar)' $false $true)) { return }
-    Step 'Apagar la integridad de memoria' { Set-RegTracked 'HKLM:\SYSTEM\CurrentControlSet\Control\DeviceGuard\Scenarios\HypervisorEnforcedCodeIntegrity' 'Enabled' 0 }
-    $global:Results['Acelerar_Reinicio'] = $true
-}
-
 function Disable-UpdaterTasks([string[]]$tasks) {
     $tasks = @($tasks | Where-Object { $_ })
     if ($tasks.Count -eq 0) { return }
@@ -1644,7 +1641,6 @@ function Get-ProfileActions([string]$perfil, [hashtable]$facts, [object[]]$halla
     if ($hddOld -and -not $facts.HasOutlook) { $a += 'wsearch' }
     if ($ids -contains 'tasks') { $a += 'tasks' }
     if ($ids -contains 'av2') { $a += 'antivirus' }
-    if ($ids -contains 'vbs' -and $perfil -ne 'Moderno') { $a += 'vbs' }
     if ([int]$facts.StartupCount -gt 0) { $a += 'startup' }
     return ($a + @('pagefile', 'defrag'))
 }
@@ -1660,7 +1656,6 @@ function Invoke-SpeedAction([string]$id, [hashtable]$facts) {
         'wsearch'   { Set-WSearchDelayed }
         'tasks'     { Disable-UpdaterTasks $facts.UpdaterTasks }
         'antivirus' { Remove-ExtraAntivirus $facts }
-        'vbs'       { Disable-MemoryIntegrity }
         'startup'   { M4-Startup }
         'pagefile'  { M2-Pagefile }
         'defrag'    { M3-Defrag }
@@ -1701,7 +1696,7 @@ $global:SpeedTask   = 'MG Toolkit - Continuar Acelerar'
 function Invoke-SmartSpeed([switch]$Resume) {
     if ($Resume) {
         $null = schtasks.exe /Delete /TN $global:SpeedTask /F 2>&1; $global:LASTEXITCODE = 0
-        $st = $null; try { $st = Import-Clixml -Path $global:SpeedState -ErrorAction Stop } catch {}
+        $st = Read-SafeClixml $global:SpeedState
         if (-not $st) { Write-Host '  No hay ninguna medicion de "Acelerar inteligente" pendiente.' -ForegroundColor Yellow; return }
         Write-Host '  Windows termina de cargar sus programas: se mide en 2 minutos para que sea justo.' -ForegroundColor Cyan
         if (Wait-CancelKey 120 'Midiendo') { Write-Host '  Cancelado.' -ForegroundColor Yellow; return }
@@ -1835,7 +1830,7 @@ function X-Revert {
         Set-Service -Name DiagTrack -StartupType Automatic -ErrorAction SilentlyContinue
         Start-Service -Name DiagTrack -ErrorAction SilentlyContinue
     }
-    Write-Host '  Los servicios cambiados en "Control de servicios" se restauran desde ese mismo menu.' -ForegroundColor DarkGray
+    Write-Host '  Los servicios y el inicio cambiados vuelven a su tipo de inicio original. Si un servicio estaba en marcha, arrancalo de nuevo.' -ForegroundColor DarkGray
     Complete-Privacy
 }
 
@@ -3210,8 +3205,15 @@ function Get-WifiProfiles {
         # Los archivos exportados tienen contrasenas: se borran siempre, aunque algo falle
         try { Remove-Item -LiteralPath $tmp -Recurse -Force -ErrorAction Stop }
         catch {
-            foreach ($x in @(Get-ChildItem -LiteralPath $tmp -File -ErrorAction SilentlyContinue)) { try { Remove-Item -LiteralPath $x.FullName -Force -ErrorAction Stop } catch {} }
-            try { Remove-Item -LiteralPath $tmp -Force -ErrorAction Stop } catch {}
+            $quedan = 0
+            foreach ($x in @(Get-ChildItem -LiteralPath $tmp -File -ErrorAction SilentlyContinue)) {
+                try { Remove-Item -LiteralPath $x.FullName -Force -ErrorAction Stop } catch { $quedan++ }
+            }
+            if ($quedan -eq 0) { try { Remove-Item -LiteralPath $tmp -Force -ErrorAction Stop } catch { $quedan++ } }
+            if ($quedan -gt 0) {
+                Write-Host ('  AVISO: no se pudieron borrar archivos con contrasenas de Wi-Fi en ' + $tmp + '. Borralos a mano.') -ForegroundColor Red
+                Write-Log ('[AVISO] Quedan archivos con claves Wi-Fi en ' + $tmp)
+            }
         }
     }
     return $nets
@@ -3374,8 +3376,13 @@ function T-Schedule {
             $hn = 0; $h = Read-Host '  Hora (0 a 23, ENTER = 12)'
             if (-not [int]::TryParse($h, [ref]$hn) -or $hn -lt 0 -or $hn -gt 23) { $hn = 12 }
             $bat = Join-Path $global:InstallDir 'MGToolkit.bat'
+            # La tarea corre como SYSTEM desde esa carpeta: si no es segura, no se programa nada
+            if (-not $global:DryRun -and -not (Set-InstallDirSafe $global:InstallDir)) {
+                Write-Host ('  La carpeta ' + $global:InstallDir + ' no es segura: la creo otro usuario o tiene permisos abiertos.') -ForegroundColor Red
+                Write-Host '  No se programa nada. Pide a un administrador que la borre y vuelve a intentar.' -ForegroundColor Yellow
+                return
+            }
             Step ('Copiar MG Toolkit a ' + $global:InstallDir) {
-                New-Item -ItemType Directory -Path $global:InstallDir -Force | Out-Null
                 Copy-Item -LiteralPath $env:OPT_SELF -Destination $bat -Force -ErrorAction Stop
             }
             $xmlFile = Join-Path $env:TEMP 'MGToolkit_tarea.xml'
@@ -4898,6 +4905,40 @@ function Get-FreeDriveLetter {
 
 function Get-UserShares { return @(Get-CimInstance Win32_Share -Filter 'Type=0' -ErrorAction SilentlyContinue | Where-Object { $_.Name -notlike '*$' }) }
 
+# Guarda una credencial de Windows sin pasar la contrasena por la linea de comandos (cmdkey la dejaria visible
+# para otros procesos). Credencial generica, local a este usuario, igual que la que crea cmdkey /add.
+function Save-WinCred([string]$destino, [string]$usuario, [string]$clave) {
+    if (-not ('MGCredWrite' -as [type])) {
+        Add-Type -TypeDefinition @'
+using System;
+using System.Runtime.InteropServices;
+public static class MGCredWrite {
+    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+    public struct CREDENTIAL {
+        public int Flags; public int Type; public string TargetName; public string Comment;
+        public long LastWritten; public int CredentialBlobSize; public IntPtr CredentialBlob;
+        public int Persist; public int AttributeCount; public IntPtr Attributes;
+        public string TargetAlias; public string UserName;
+    }
+    [DllImport("advapi32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    public static extern bool CredWrite(ref CREDENTIAL cred, int flags);
+    public static bool Guardar(string destino, string usuario, string clave) {
+        byte[] datos = System.Text.Encoding.Unicode.GetBytes(clave);
+        IntPtr blob = Marshal.AllocHGlobal(datos.Length);
+        try {
+            Marshal.Copy(datos, 0, blob, datos.Length);
+            CREDENTIAL c = new CREDENTIAL();
+            c.Type = 1; c.TargetName = destino; c.UserName = usuario; c.Persist = 2;
+            c.CredentialBlobSize = datos.Length; c.CredentialBlob = blob;
+            return CredWrite(ref c, 0);
+        } finally { Marshal.FreeHGlobal(blob); }
+    }
+}
+'@
+    }
+    return [MGCredWrite]::Guardar($destino, $usuario, $clave)
+}
+
 function T-NetShares {
     Write-Section 'Unidades de red y carpetas compartidas'
     $maps = @(Get-MappedDrives); $shares = @(Get-UserShares)
@@ -4924,7 +4965,7 @@ function T-NetShares {
                 $usr = Read-Host '  Usuario (ej: SERVIDOR\juan o juan@empresa.com)'
                 $sec = Read-Host '  Contrasena (no se muestra)' -AsSecureString
                 $pw = [Runtime.InteropServices.Marshal]::PtrToStringAuto([Runtime.InteropServices.Marshal]::SecureStringToBSTR($sec))
-                Step ('Guardar la contrasena de ' + $srv) { cmdkey.exe ('/add:' + $srv) ('/user:' + $usr) ('/pass:' + $pw) }
+                Step ('Guardar la contrasena de ' + $srv) { if (-not (Save-WinCred $srv $usr $pw)) { Write-Host '  No se pudo guardar la contrasena.' -ForegroundColor Red } }
                 $pw = $null
             }
             Step ('Conectar ' + $l + ': a ' + $path) { Invoke-AsUser ('net use ' + $l + ': "' + $path + '" /persistent:yes') }
@@ -5778,20 +5819,68 @@ function Save-Fix100State([hashtable]$st) {
     if (-not (Test-Path -LiteralPath $global:Fix100Dir)) { New-Item -ItemType Directory -Path $global:Fix100Dir -Force | Out-Null }
     $st | Export-Clixml -Path $global:Fix100State -Force
 }
-function Read-Fix100State { try { return (Import-Clixml -Path $global:Fix100State -ErrorAction Stop) } catch { return $null } }
+function Read-Fix100State { return (Read-SafeClixml $global:Fix100State) }
 function Remove-Fix100Task { $null = schtasks.exe /Delete /TN $global:Fix100Task /F 2>&1; $global:LASTEXITCODE = 0 }
 function Clear-Fix100 { Remove-Item -LiteralPath $global:Fix100State -Force -ErrorAction SilentlyContinue; Remove-Fix100Task }
 
 # Tarea "al iniciar sesion" del mismo usuario, con privilegios altos, que vuelve a abrir MG Toolkit
 function Register-Fix100Resume { return (Register-ResumeTask $global:Fix100Task '--continuar-100' 'Continua "Dejar al 100%" de MG Toolkit despues de reiniciar. Se borra sola al terminar.') }
 
+# ---------- Carpeta de la copia de MG Toolkit (ProgramData\MGToolkit) ----------
+# La tarea semanal (SYSTEM) y la de reanudacion ejecutan la copia de esa carpeta con privilegios altos,
+# asi que solo es segura si la controla un administrador: propietario Administradores o SYSTEM, y ningun otro
+# SID con permiso de escritura. ProgramData deja a los usuarios crear subcarpetas: si un usuario la creo antes,
+# quedo como propietario y no se usa. Una carpeta nueva hereda la escritura de Usuarios: por eso se quita la herencia.
+function Test-InstallDirOwner([string]$dir) {
+    try {
+        $dueno = (Get-Acl -LiteralPath $dir).GetOwner([Security.Principal.SecurityIdentifier]).Value
+        return ($dueno -eq 'S-1-5-32-544' -or $dueno -eq 'S-1-5-18')
+    } catch { return $false }
+}
+
+function Test-InstallDirSafe([string]$dir) {
+    if (-not (Test-Path -LiteralPath $dir)) { return $true }
+    try {
+        if (-not (Get-Item -LiteralPath $dir -Force).PSIsContainer) { return $false }
+        if (-not (Test-InstallDirOwner $dir)) { return $false }
+        $escritura = [int]([Security.AccessControl.FileSystemRights]::WriteData -bor [Security.AccessControl.FileSystemRights]::AppendData -bor
+            [Security.AccessControl.FileSystemRights]::WriteExtendedAttributes -bor [Security.AccessControl.FileSystemRights]::WriteAttributes -bor
+            [Security.AccessControl.FileSystemRights]::Delete -bor [Security.AccessControl.FileSystemRights]::ChangePermissions -bor
+            [Security.AccessControl.FileSystemRights]::TakeOwnership)
+        foreach ($r in @((Get-Acl -LiteralPath $dir).Access)) {
+            if ($r.AccessControlType -ne 'Allow') { continue }
+            $sid = $r.IdentityReference.Translate([Security.Principal.SecurityIdentifier]).Value
+            if ($sid -eq 'S-1-5-32-544' -or $sid -eq 'S-1-5-18') { continue }
+            if (([int]$r.FileSystemRights -band $escritura) -ne 0) { return $false }
+        }
+        return $true
+    } catch { return $false }
+}
+
+# Crea la carpeta (o la usa si ya existe y es de un administrador), quita la herencia y deja escribir solo a administradores.
+function Set-InstallDirSafe([string]$dir) {
+    if (Test-Path -LiteralPath $dir) { if (-not (Test-InstallDirOwner $dir)) { return $false } } else { try { New-Item -ItemType Directory -Path $dir -Force -ErrorAction Stop | Out-Null } catch { return $false } }
+    $null = icacls.exe $dir /inheritance:r /grant:r '*S-1-5-32-544:(OI)(CI)F' '*S-1-5-18:(OI)(CI)F' '*S-1-5-32-545:(OI)(CI)RX' 2>&1
+    return (Test-InstallDirSafe $dir)
+}
+
+# Lee un .xml de ProgramData solo si la carpeta es segura: Import-Clixml puede crear objetos de tipos arbitrarios.
+function Read-SafeClixml([string]$path) {
+    try {
+        if (-not (Test-InstallDirSafe $global:InstallDir)) { return $null }
+        return (Import-Clixml -Path $path -ErrorAction Stop)
+    } catch { return $null }
+}
+
 # Tarea "al iniciar sesion" del mismo usuario con privilegios altos. Ejecuta una copia en ProgramData que solo
 # los administradores pueden cambiar: el .bat descargado lo podria modificar cualquier programa del usuario.
 function Register-ResumeTask([string]$taskName, [string]$arg, [string]$desc) {
     $copy = Join-Path $global:InstallDir 'MGToolkit.bat'
+    if (-not (Set-InstallDirSafe $global:InstallDir)) {
+        Write-Log ('[ERROR] La carpeta ' + $global:InstallDir + ' no es segura (la creo otro usuario o tiene permisos abiertos)')
+        return $false
+    }
     try {
-        if (-not (Test-Path -LiteralPath $global:InstallDir)) { New-Item -ItemType Directory -Path $global:InstallDir -Force | Out-Null }
-        $null = icacls.exe $global:InstallDir /inheritance:r /grant:r '*S-1-5-32-544:(OI)(CI)F' '*S-1-5-18:(OI)(CI)F' '*S-1-5-32-545:(OI)(CI)RX' 2>&1
         if ($env:OPT_SELF -ne $copy) { Copy-Item -LiteralPath $env:OPT_SELF -Destination $copy -Force -ErrorAction Stop }
     } catch { Write-Log ('[ERROR] No se pudo copiar MG Toolkit a ' + $global:InstallDir + ': ' + $_.Exception.Message); return $false }
     $user = Enc-Html ([Security.Principal.WindowsIdentity]::GetCurrent().Name)
@@ -7939,7 +8028,8 @@ function Save-HistorySnapshot($snap) {
 function Get-HistorySnapshots {
     $list = New-Object System.Collections.ArrayList
     foreach ($f in @(Get-ChildItem -LiteralPath $global:HistDir -Filter '*.xml' -ErrorAction SilentlyContinue | Sort-Object Name)) {
-        try { $s = Import-Clixml -Path $f.FullName; if ([string]$s.Equipo -eq $env:COMPUTERNAME) { [void]$list.Add($s) } } catch {}
+        $s = Read-SafeClixml $f.FullName
+        if ($s -and [string]$s.Equipo -eq $env:COMPUTERNAME) { [void]$list.Add($s) }
     }
     return ,$list
 }
@@ -9220,7 +9310,8 @@ function Get-GuiEstadoEquipo {
     try {
         $f = @(Get-ChildItem -LiteralPath $global:HistDir -Filter '*.xml' -ErrorAction Stop | Sort-Object Name | Select-Object -Last 1)
         if ($f.Count -gt 0) {
-            $s = Import-Clixml -Path $f[0].FullName
+            $s = Read-SafeClixml $f[0].FullName
+            if (-not $s) { return $e }
             $e.Nota = [string][int]$s.Puntuacion + '/100'
             $e.NotaTexto = [string]$s.Etiqueta + ', el ' + $s.Fecha.ToString('dd/MM/yyyy')
             $e.NotaCol = 'Ok'; if ([int]$s.Puntuacion -lt 90) { $e.NotaCol = 'Aviso' }; if ([int]$s.Puntuacion -lt 50) { $e.NotaCol = 'Error' }
