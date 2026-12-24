@@ -1,5 +1,10 @@
 # Changelog
 
+## Sin publicar (rediseño v3, fase 0)
+
+- Pruebas nuevas, sin cambios de comportamiento: deshacer ida y vuelta, respaldo del primer valor, simulación y carpetas (uniones y antigüedad).
+- Fallos conocidos documentados en `tests/Pendientes.Tests.ps1`: se muestran como PENDIENTE y no cuentan como fallo. Cubren la opción 17, la opción 21, HVCI, la ruta con apóstrofo, la contraseña en `cmdkey`, el borrado silencioso de claves Wi-Fi, las uniones, la carpeta de instalación y `Import-Clixml`.
+
 ## 2.5.0
 
 - **Ventana nueva, y se abre con doble clic.** Página de inicio con el estado del equipo (espacio libre, RAM y última puntuación) y las tres formas de empezar. Secciones con su número de herramientas, y cada herramienta con una línea que explica qué hace, tomada del manual. Buscador sin importar acentos: un número + `Enter` abre esa opción. Botón **Probar sin cambiar nada**. Tema claro u oscuro según Windows, texto nítido en pantallas con escala y misma paleta que el informe HTML. El menú de texto sigue a un clic (*Menú de consola*) o con `--consola`.
