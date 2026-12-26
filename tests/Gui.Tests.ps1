@@ -36,14 +36,15 @@ Test-Case 'Descripcion que repite el titulo se descarta' {
 Test-Case 'Sin manual la ventana funciona igual, sin descripciones' {
     Assert-Equal 0 (Get-GuiDescripciones (Join-Path $env:TEMP 'no-existe-mgt.md')).Count
 }
-Test-Case 'La ventana lista todas las opciones del menu menos las que son botones o solo de consola' {
+Test-Case 'La ventana lista todas las opciones del menu menos las que son botones de la ventana' {
     $global:DryRun = $false
     $env:OPT_SELF = $global:BatPath
     $ops = @(Get-OpcionesGui)
     $nums = @($ops | ForEach-Object { [string]$_.N })
-    foreach ($n in @('0', '86', '87', '88', '89')) { Assert-True ($nums -notcontains $n) ('no deberia estar la ' + $n) }
+    foreach ($n in @('0', '86', '87', '89')) { Assert-True ($nums -notcontains $n) ('no deberia estar la ' + $n) }
+    Assert-True ($nums -contains '88') 'Opciones avanzadas se abre en su propia consola'
     $menu = @([regex]::Matches([IO.File]::ReadAllText($global:BatPath), "New-MI '(\d+)'") | ForEach-Object { $_.Groups[1].Value } | Select-Object -Unique)
-    Assert-Equal ($menu.Count - 5) $ops.Count
+    Assert-Equal ($menu.Count - 4) $ops.Count
     Assert-Equal 'Hacer todo' $ops[0].Seccion
     Assert-Equal 1 $ops[0].N
     foreach ($o in $ops) { Assert-True ($o.T -and ($o.T -creplace '\bSMART\b', '') -cnotmatch '[A-Z]{5,}') ('titulo en mayusculas: ' + $o.T) }   # SMART es sigla

@@ -286,9 +286,16 @@ Es lo que se abre con doble clic en `MG Toolkit.bat`. Sigue el tema claro u oscu
 | Probar sin cambiar nada | Igual, en modo simulación (`--dry-run`): muestra lo que haría, sin aplicarlo. |
 | Pie | Carpeta de informes, este manual y **Menú de consola** (cierra la ventana y abre el menú de texto de siempre). |
 
-La ventana no duplica la lógica: cada herramienta es la misma opción del menú de consola. Las opciones 86 a 89 (simulación, informes, opciones avanzadas y manual) son botones de la ventana o solo existen en la consola.
+La ventana no duplica la lógica: cada herramienta es la misma opción del menú de consola. Las opciones 86, 87 y 89 (simulación, informes y manual) son botones de la ventana; **Opciones avanzadas** (88) se abre en su propia consola, como las demás.
 
 **Ventana de progreso** (opciones 1, 3 y 92): muestra el paso actual, el porcentaje y cada acción con un punto de color: verde, salió bien; ámbar, aviso; rojo, error; azul, el programa espera una respuesta en la consola. Cerrarla mientras trabaja equivale a *Cancelar*. Al terminar muestra el resultado y los botones **Abrir informe** y **Ver registro**.
+
+### El menú de consola
+
+Se abre con `--consola` o con el botón *Menú de consola*. Tiene lo mismo que la ventana:
+
+- Debajo del título muestra el **último análisis** (puntuación y fecha) o avisa que el equipo todavía no se revisó.
+- Escribe el **número** de una opción y `ENTER`, o una **palabra** para buscar (*disco*, *virus*, *impresora*): lista las opciones que coinciden, con la misma explicación que muestra la ventana, y pide el número. La búsqueda no distingue acentos.
 
 ### Ejecutar una sola opción
 

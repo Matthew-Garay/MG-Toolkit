@@ -38,7 +38,7 @@ Then double-click `MG Toolkit.bat` inside the folder.
 | Mode | How to start | What it does |
 |---|---|---|
 | Window (default) | Double-click `MG Toolkit.bat` | Sections, search, and buttons to run a tool or preview it without changes |
-| Text console | `"MG Toolkit.bat" --consola` | The numbered menu, as in earlier versions |
+| Text console | `"MG Toolkit.bat" --consola` | The numbered menu; type a number, or a word to search (*disco*, *virus*) |
 | One tool | `"MG Toolkit.bat" --opcion 5` | Runs one option and closes; useful in scripts |
 | Preview | `"MG Toolkit.bat" --dry-run` | Shows what would change without changing anything (also works with `--opcion`) |
 

@@ -33,7 +33,7 @@ $ErrorActionPreference = 'Continue'
 $ProgressPreference    = 'SilentlyContinue'
 $global:AppName   = 'MG Toolkit - Herramientas de Limpieza y Optimizacion de Windows'
 $global:AppAuthor = 'Matthew Garay'
-$global:AppVer    = '2.5.0'
+$global:AppVer    = '2.6.0'
 try { $Host.UI.RawUI.WindowTitle = $global:AppName + ' v' + $global:AppVer + ' - por ' + $global:AppAuthor } catch {}
 
 # ---------- Verificacion de privilegios de administrador ----------
@@ -6248,6 +6248,11 @@ function Show-Header {
     Write-Host '|' -ForegroundColor DarkCyan
     Write-Host ('   +' + ('-' * $anchoCaja) + '+') -ForegroundColor DarkCyan
     Write-Host ('   Equipo: ' + $env:COMPUTERNAME + '   |   RAM libre: ' + $ram.Libre + ' de ' + $ram.Total + ' GB   |   Libre en ' + $env:SystemDrive + ' ' + (Format-Size $c.Free)) -ForegroundColor Gray
+    $u = Get-UltimoAnalisis
+    if ($u) {
+        $uc = 'Green'; if ([int]$u.Puntuacion -lt 90) { $uc = 'Yellow' }; if ([int]$u.Puntuacion -lt 50) { $uc = 'Red' }
+        Write-Host (Get-GuiTexto ('   ~Ultimo an~alisis: ' + [int]$u.Puntuacion + '/100, ' + $u.Etiqueta + ', el ' + $u.Fecha.ToString('dd/MM/yyyy') + '   (4 = revisar de nuevo)')) -ForegroundColor $uc
+    } else { Write-Host (Get-GuiTexto '   Todav~ia no se revis~o este equipo: la opci~on 4 lo revisa sin cambiar nada.') -ForegroundColor DarkGray }
     if ($global:DryRun) { Write-Host '   MODO SIMULACION ACTIVADO: solo muestra lo que haria, no cambia nada ' -ForegroundColor Black -BackgroundColor Yellow }
     if (Get-SafeBootState) { Write-Host '   ATENCION: el equipo arranca siempre en MODO SEGURO. Para volver a normal: opcion 90 y luego 3 ' -ForegroundColor Black -BackgroundColor Yellow }
 }
@@ -9076,7 +9081,7 @@ function Write-Cell($c, [int]$w) {
     $num = ($c.N.PadLeft(5) + '  ')
     Write-Host $num -NoNewline -ForegroundColor Yellow
     $max = $w - $num.Length
-    $txt = $c.T; if ($txt.Length -gt ($max - 1)) { $txt = $txt.Substring(0, $max - 1) }
+    $txt = ConvertTo-GuiTitulo $c.T; if ($txt.Length -gt ($max - 1)) { $txt = $txt.Substring(0, $max - 1) }
     Write-Host ($txt.PadRight($max)) -NoNewline
 }
 
@@ -9107,7 +9112,9 @@ function ConvertTo-GuiTitulo([string]$s) {
         @('fabrica', 'f~abrica'), @('cache', 'cach~e'), @('hibernacion', 'hibernaci~on'), @('telemetria', 'telemetr~ia'), @('Contrasenas', 'Contrase~nas'),
         @('analisis', 'an~alisis'), @('rapido', 'r~apido'), @('energia', 'energ~ia'), @('bateria', 'bater~ia'), @('basicos', 'b~asicos'), @('busqueda', 'b~usqueda'),
         @('publica', 'p~ublica'), @('restauracion', 'restauraci~on'), @('automatico', 'autom~atico'), @('Ver que', 'Ver qu~e'), @('que lo frena', 'qu~e lo frena'),
-        @('quien', 'qui~en'), @('consumen mas', 'consumen m~as'), @('Diagnostico', 'Diagn~ostico'), @('diagnostico', 'diagn~ostico'), @('suspension', 'suspensi~on'))
+        @('quien', 'qui~en'), @('consumen mas', 'consumen m~as'), @('Diagnostico', 'Diagn~ostico'), @('diagnostico', 'diagn~ostico'), @('suspension', 'suspensi~on'),
+        @('paginas', 'p~aginas'), @('mas rapidas', 'm~as r~apidas'), @('recuperacion', 'recuperaci~on'), @('tecnica', 't~ecnica'),
+        @('esta activado', 'est~a activado'), @('despues', 'despu~es'), @('si a todo', 's~i a todo'))
     foreach ($p in $palabras) { $s = [regex]::Replace($s, '\b' + [regex]::Escape($p[0]) + '\b', $p[1]) }
     return (Get-GuiTexto $s)
 }
@@ -9154,9 +9161,8 @@ function Test-GuiDescRepetida([string]$titulo, [string]$desc) {
 }
 
 function Get-OpcionesGui {
-    # Fuera de la ventana: 0 Salir, 86 Simulacion (boton "Probar sin cambiar nada"), 87 Informes y 89 Manual
-    # (botones del pie) y 88 Opciones avanzadas (submenu que solo existe en la consola).
-    $ocultas = @('0', '86', '87', '88', '89')
+    # Fuera de la ventana: 0 Salir, 86 Simulacion (boton "Probar sin cambiar nada"), 87 Informes y 89 Manual (botones del pie)
+    $ocultas = @('0', '86', '87', '89')
     $titulos = @{ '1' = 'Dejar al 100% (arregla, reinicia y sigue)'; '2' = 'Todo, preguntando antes de cada paso'; '3' = 'Todo autom~atico, sin preguntar' }
     $desc = Get-GuiDescripciones
     $lista = New-Object System.Collections.ArrayList
@@ -9307,17 +9313,48 @@ function Get-GuiEstadoEquipo {
         $e.Ram = [string]$uso + ' %'; $e.RamAlta = ($uso -ge 85)
         $e.RamNota = 'en uso ahora'
     } catch {}
-    try {
-        $f = @(Get-ChildItem -LiteralPath $global:HistDir -Filter '*.xml' -ErrorAction Stop | Sort-Object Name | Select-Object -Last 1)
-        if ($f.Count -gt 0) {
-            $s = Read-SafeClixml $f[0].FullName
-            if (-not $s) { return $e }
+    $s = Get-UltimoAnalisis
+    if ($s) {
+        try {
             $e.Nota = [string][int]$s.Puntuacion + '/100'
             $e.NotaTexto = [string]$s.Etiqueta + ', el ' + $s.Fecha.ToString('dd/MM/yyyy')
             $e.NotaCol = 'Ok'; if ([int]$s.Puntuacion -lt 90) { $e.NotaCol = 'Aviso' }; if ([int]$s.Puntuacion -lt 50) { $e.NotaCol = 'Error' }
-        }
-    } catch {}
+        } catch {}
+    }
     return $e
+}
+
+# Ultimo analisis guardado en el historial (lo muestran la consola y la ventana); $null si todavia no hay
+function Get-UltimoAnalisis {
+    try {
+        $f = @(Get-ChildItem -LiteralPath $global:HistDir -Filter '*.xml' -ErrorAction Stop | Sort-Object Name | Select-Object -Last 1)
+        if ($f.Count -gt 0) { return (Read-SafeClixml $f[0].FullName) }   # solo si ProgramData es segura
+    } catch {}
+    return $null
+}
+
+# Buscador de la consola: igual que el de la ventana (sin acentos, en titulos y descripciones).
+# Devuelve el numero elegido, o '' para volver al menu.
+function Find-OpcionConsola([string]$texto) {
+    $q = ConvertTo-GuiClave $texto.Trim()
+    $res = @(Get-OpcionesGui | Where-Object { $_.Clave.Contains($q) })
+    Write-Host ''
+    if ($res.Count -eq 0) {
+        Write-Host ('   Ninguna opcion tiene "' + $texto.Trim() + '". Prueba con otra palabra: disco, internet, virus, impresora...') -ForegroundColor Yellow
+        Start-Sleep -Seconds 3; return ''
+    }
+    $ancho = 100; try { $ancho = $Host.UI.RawUI.WindowSize.Width } catch {}
+    Write-Host ('   ' + $res.Count + ' opcion(es) con "' + $texto.Trim() + '":') -ForegroundColor Cyan
+    foreach ($o in $res) {
+        Write-Host ('   {0,4}  ' -f $o.N) -NoNewline -ForegroundColor Yellow
+        Write-Host ($o.T + '   ') -NoNewline
+        Write-Host $o.Seccion -ForegroundColor DarkGray
+        if ($o.D) { $d = $o.D; if ($d.Length -gt ($ancho - 12)) { $d = $d.Substring(0, $ancho - 15) + '...' }; Write-Host ('         ' + $d) -ForegroundColor DarkGray }
+    }
+    Write-Host ''
+    $n = (Read-Host '   Numero de la opcion (ENTER = volver al menu)').Trim()
+    if ($n -match '^\d+$') { return $n }
+    return ''
 }
 
 function New-GuiTarjeta([string]$titulo, [string]$valor, [string]$nota, $colorValor) {
@@ -10019,9 +10056,11 @@ while ($true) {
     }
     Write-Host ''
     Write-Host '   No sabes por donde empezar? Escribe 1 (Dejar al 100%): arregla y revisa todo solo.' -ForegroundColor Gray
+    Write-Host '   Tambien puedes escribir una palabra para buscar, por ejemplo: disco, virus o impresora.' -ForegroundColor Gray
     if ($global:CtrlCOk) { Write-Host '   Ctrl+C durante una tarea la cancela y vuelve aqui (no cierra el programa).' -ForegroundColor DarkGray }
     if ($global:OpcionUnica) { $op = [string]$global:OpcionUnica } else { $op = (Read-Host '   Escribe el numero y presiona ENTER').Trim() }
     if (Test-Cancel) { continue }
+    if ($op -and $op -notmatch '^\d+$') { $op = Find-OpcionConsola $op; if (-not $op) { continue } }
     try {
         switch ($op) {
             '92' { Invoke-Task 'Acelerar inteligente' { Invoke-SmartSpeed } -Window }

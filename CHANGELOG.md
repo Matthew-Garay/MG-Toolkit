@@ -16,6 +16,12 @@
 - **Probado solo en este equipo, sin administrador:** las pruebas de carpeta de instalación comprueban una carpeta del usuario normal; la protección de `ProgramData` que aplica permisos (`Set-InstallDirSafe`), la tarea semanal y la escritura de la credencial en una sesión elevada no se han probado en Windows real.
 - **Pendiente:** la opción 21 aún no guarda la energía, los efectos visuales ni los juegos antes de cambiarlos; siguen con valores fijos. Queda en `tests/Pendientes.Tests.ps1`, que muestra el fallo como PENDIENTE y no cuenta como error.
 
+## 2.6.0
+
+- **La consola tiene lo mismo que la ventana:** buscar por palabra desde el menú (*disco*, *virus*, *impresora*), con la explicación de cada opción y sin importar acentos; el último análisis debajo del título, y los títulos con acentos. Consola y ventana usan las mismas funciones, así que no se desfasan.
+- **Opciones avanzadas (88) también en la ventana:** se abre en su propia consola como las demás herramientas.
+- CI: `actions/checkout` pasa a v5 (la v4 usaba Node 20, ya obsoleto).
+
 ## 2.5.0
 
 - **Ventana nueva, y se abre con doble clic.** Página de inicio con el estado del equipo (espacio libre, RAM y última puntuación) y las tres formas de empezar. Secciones con su número de herramientas, y cada herramienta con una línea que explica qué hace, tomada del manual. Buscador sin importar acentos: un número + `Enter` abre esa opción. Botón **Probar sin cambiar nada**. Tema claro u oscuro según Windows, texto nítido en pantallas con escala y misma paleta que el informe HTML. El menú de texto sigue a un clic (*Menú de consola*) o con `--consola`.
