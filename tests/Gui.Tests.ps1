@@ -26,7 +26,7 @@ Test-Case 'Descripciones del manual: una por opcion, sin markdown ni instruccion
     Assert-True ($d.Count -gt 40) ('solo ' + $d.Count)
     Assert-True ($d.ContainsKey('5') -and $d['5'] -notmatch '\*\*|`') $d['5']
     Assert-True ($d.ContainsKey('92') -and $d['92'] -notmatch '(?i)ver arriba') $d['92']
-    Assert-True (-not $d.ContainsKey('2')) 'la linea que junta 2, 3 y 4 no es la descripcion de ninguna'
+    Assert-True ($d.ContainsKey('4') -and $d['4'] -match 'sin cambiar nada') 'Solo revisar tiene su propia linea en el manual'
     foreach ($k in $d.Keys) { Assert-True ($d[$k] -notmatch '\b[A-Z] \d\b') ('instruccion de teclado en ' + $k + ': ' + $d[$k]) }
 }
 Test-Case 'Descripcion que repite el titulo se descarta' {

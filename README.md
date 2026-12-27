@@ -7,7 +7,7 @@
 <p align="center"><strong>Cleaning, repair and diagnostics for Windows in a single <code>.bat</code> file.</strong></p>
 
 <p align="center">
-  Graphical window and text console editions · Created by Matthew Garay
+  Window and console modes. Created by Matthew Garay.
 </p>
 
 ---
@@ -18,11 +18,11 @@ MG Toolkit collects the checks a support technician runs on a PC: cleaning, spee
 
 ## How to install
 
-MG Toolkit is a single file and needs no installer.
+MG Toolkit is a single file and needs no installer. `MG Toolkit - Consola.bat` is an optional shortcut that opens the text menu.
 
 **Option 1: download the ZIP (recommended)**
 
-1. On this page, click **Code → Download ZIP** and extract it.
+1. On this page, click **Code**, then **Download ZIP**, and extract it.
 2. Double-click `MG Toolkit.bat` and accept the administrator prompt.
 
 **Option 2: clone the repository**
@@ -38,7 +38,7 @@ Then double-click `MG Toolkit.bat` inside the folder.
 | Mode | How to start | What it does |
 |---|---|---|
 | Window (default) | Double-click `MG Toolkit.bat` | Sections, search, and buttons to run a tool or preview it without changes |
-| Text console | `"MG Toolkit.bat" --consola` | The numbered menu; type a number, or a word to search (*disco*, *virus*) |
+| Text console | Double-click `MG Toolkit - Consola.bat`, or run `"MG Toolkit.bat" --consola` | The numbered menu; type a number, or a word to search (*disco*, *virus*) |
 | One tool | `"MG Toolkit.bat" --opcion 5` | Runs one option and closes; useful in scripts |
 | Preview | `"MG Toolkit.bat" --dry-run` | Shows what would change without changing anything (also works with `--opcion`) |
 
@@ -48,10 +48,10 @@ Press **Ctrl+C** in the console to cancel a running task.
 
 ## Requirements
 
-- 🪟 **Windows 10.** Tested on Windows 10 Pro (build 19045). Windows 11 and older versions have not been tested yet.
-- 🔑 **An administrator account.** Most tools need it, and the window asks for permission at startup.
-- 🧰 **PowerShell**, which ships with Windows. No extra software is needed.
-- 🌐 **Internet** only for Windows Update, installing programs and updating the antivirus.
+- Windows 10. It was tested on Windows 10 Pro (build 19045); Windows 11 and older versions have not been tested yet.
+- An administrator account. Most tools need it, and the program asks for permission when it starts.
+- PowerShell, which ships with Windows. There is nothing else to install.
+- An internet connection, only for Windows Update, installing programs and antivirus updates.
 
 ## What's included
 
@@ -139,6 +139,7 @@ Not verified. The script has some code paths for older Windows versions, but the
 
 ```
 MG Toolkit.bat          The program: window, console and tools in one file (PowerShell inside a batch file)
+MG Toolkit - Consola.bat  Shortcut that opens the text menu instead of the window
 MANUAL.md               Manual of every option (Spanish)
 CHANGELOG.md            Version history
 SECURITY.md             How to report problems
@@ -156,4 +157,4 @@ tests/                  Automated tests (run with Run-Tests.ps1)
 
 ---
 
-Version 2.5.0 · Released under the [MIT License](LICENSE) · Created by Matthew Garay
+Version 2.7.0. Released under the [MIT License](LICENSE). Created by Matthew Garay.

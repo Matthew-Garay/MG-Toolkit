@@ -33,7 +33,7 @@ $ErrorActionPreference = 'Continue'
 $ProgressPreference    = 'SilentlyContinue'
 $global:AppName   = 'MG Toolkit - Herramientas de Limpieza y Optimizacion de Windows'
 $global:AppAuthor = 'Matthew Garay'
-$global:AppVer    = '2.6.0'
+$global:AppVer    = '2.7.0'
 try { $Host.UI.RawUI.WindowTitle = $global:AppName + ' v' + $global:AppVer + ' - por ' + $global:AppAuthor } catch {}
 
 # ---------- Verificacion de privilegios de administrador ----------
@@ -346,7 +346,7 @@ function Initialize-GuiBase {
     }
     $sans = @('Segoe UI', 'Tahoma'); $semi = @('Segoe UI Semibold', 'Segoe UI', 'Tahoma'); $num = @('Bahnschrift SemiBold', 'Bahnschrift', 'Segoe UI Semibold', 'Segoe UI')
     $global:GuiF = @{ Titulo = (Get-GuiFont $semi 16); Seccion = (Get-GuiFont $semi 13.5); Fuerte = (Get-GuiFont $semi 10.5); Normal = (Get-GuiFont $sans 10)
-                      Chico = (Get-GuiFont $sans 9); Numero = (Get-GuiFont $num 11); Grande = (Get-GuiFont $num 24); Accion = (Get-GuiFont $semi 12.5) }
+                      Chico = (Get-GuiFont $sans 9); Numero = (Get-GuiFont $num 11); Grande = (Get-GuiFont $num 24) }
     $global:GuiListo = $true
 }
 
@@ -9255,16 +9255,19 @@ function Update-ListaGui {
         foreach ($o in $script:GuiOpciones) { if ($o.Seccion -eq $nav.Seccion) { [void]$vista.Add($o) } }
         $script:GuiTituloSec.Text = $nav.T
         $script:GuiSubSec.Text = Get-GuiTexto ([string]$vista.Count + ' herramientas. Doble clic o Enter para abrir una.')
+    } else {
+        # Inicio: las tres por las que conviene empezar, en la misma lista que las secciones
+        foreach ($n in @(1, 4, 92)) { foreach ($o in $script:GuiOpciones) { if ($o.N -eq $n) { [void]$vista.Add($o) } } }
+        $script:GuiTituloSec.Text = Get-GuiTexto 'Por d~onde empezar'
+        $script:GuiSubSec.Text = Get-GuiTexto ('Si no sabes cu~al usar, empieza por una de estas. Las ' + $script:GuiOpciones.Count + ' herramientas est~an en las secciones de la izquierda.')
     }
     $script:GuiVista = $vista
-    $verLista = ($q -or $nav.Seccion)
-    $script:GuiPagInicio.Visible = -not $verLista
-    $script:GuiPagLista.Visible = $verLista
+    $script:GuiPanelEstado.Visible = -not ($q -or $nav.Seccion)
     $lb = $script:GuiLista
     $lb.BeginUpdate(); $lb.Items.Clear()
     foreach ($o in $vista) { [void]$lb.Items.Add($o.T) }
     $lb.EndUpdate()
-    if ($vista.Count -gt 0 -and $q) { $lb.SelectedIndex = 0 }
+    if ($vista.Count -gt 0 -and ($q -or -not $nav.Seccion)) { $lb.SelectedIndex = 0 }
     Update-DetalleGui
     $script:GuiNav.Invalidate()
 }
@@ -9290,38 +9293,59 @@ function Invoke-SeleccionGui([bool]$Simular = $false) {
     Start-OpcionGui -N $script:GuiVista[$i].N -Simular $Simular
 }
 
-# ---------- Pagina de inicio: estado del equipo y por donde empezar ----------
+# ---------- Estado del equipo: encabezado y panel de Inicio ----------
 function Get-GuiEstadoEquipo {
-    $e = @{ Modelo = ''; Sistema = $global:WinName; Libre = '--'; LibreNota = ''; Ram = '--'; RamNota = ''; RamAlta = $false; Nota = '--'; NotaTexto = 'Todav~ia no se revis~o este equipo'; NotaCol = $null }
+    $e = @{ Modelo = ''; Sistema = $global:WinName; Disco = ''; DiscoPct = -1; Ram = ''; RamPct = -1; Nota = (Get-GuiTexto 'Todav~ia no se revis~o este equipo. "Solo revisar" (opci~on 4) lo hace sin cambiar nada.'); NotaCol = '' }
+    $inst = 0
     try {
         $cs = Get-CimInstance Win32_ComputerSystem
         $mfr = ((Get-CleanStr $cs.Manufacturer) -replace '(?i)\s*(computer|inc\.?|corporation|co\.,? ?ltd\.?)\b', '').Trim(); $mod = Get-CleanStr $cs.Model
         if ($mfr.Length -ge 3 -and $mod -match ('(?i)^' + [regex]::Escape($mfr.Substring(0, [math]::Min(4, $mfr.Length))))) { $e.Modelo = $mod } else { $e.Modelo = ($mfr + ' ' + $mod).Trim() }
         # La RAM instalada (16 GB), no la utilizable que reporta Windows (15.3 GB)
-        $inst = 0; foreach ($m in @(Get-CimInstance Win32_PhysicalMemory)) { $inst += [double]$m.Capacity }
+        foreach ($m in @(Get-CimInstance Win32_PhysicalMemory)) { $inst += [double]$m.Capacity }
         if ($inst -le 0) { $inst = [double]$cs.TotalPhysicalMemory }
         $e.Sistema = $global:WinName + ', ' + [math]::Round($inst / 1GB) + ' GB de RAM'
     } catch {}
     try {
         $d = @(Get-CimInstance Win32_LogicalDisk -Filter ("DeviceID='" + $env:SystemDrive + "'"))[0]
-        $e.Libre = [string][math]::Round([double]$d.FreeSpace / 1GB) + ' GB'
-        $e.LibreNota = [string][math]::Round([double]$d.FreeSpace * 100 / [double]$d.Size) + ' % del disco ' + $env:SystemDrive
+        $e.DiscoPct = [int][math]::Round(100 - [double]$d.FreeSpace * 100 / [double]$d.Size)
+        $e.Disco = [string][math]::Round([double]$d.FreeSpace / 1GB) + ' GB libres de ' + [math]::Round([double]$d.Size / 1GB) + ' GB'
     } catch {}
     try {
         $os = Get-CimInstance Win32_OperatingSystem
-        $uso = [math]::Round(100 - [double]$os.FreePhysicalMemory * 100 / [double]$os.TotalVisibleMemorySize)
-        $e.Ram = [string]$uso + ' %'; $e.RamAlta = ($uso -ge 85)
-        $e.RamNota = 'en uso ahora'
+        $e.RamPct = [int][math]::Round(100 - [double]$os.FreePhysicalMemory * 100 / [double]$os.TotalVisibleMemorySize)
+        $e.Ram = [string]$e.RamPct + ' % en uso'; if ($inst -gt 0) { $e.Ram += ' de ' + [math]::Round($inst / 1GB) + ' GB' }
     } catch {}
     $s = Get-UltimoAnalisis
     if ($s) {
         try {
-            $e.Nota = [string][int]$s.Puntuacion + '/100'
-            $e.NotaTexto = [string]$s.Etiqueta + ', el ' + $s.Fecha.ToString('dd/MM/yyyy')
+            $e.Nota = [string][int]$s.Puntuacion + ' de 100, ' + [string]$s.Etiqueta + ', el ' + $s.Fecha.ToString('dd/MM/yyyy')
             $e.NotaCol = 'Ok'; if ([int]$s.Puntuacion -lt 90) { $e.NotaCol = 'Aviso' }; if ([int]$s.Puntuacion -lt 50) { $e.NotaCol = 'Error' }
         } catch {}
     }
     return $e
+}
+
+# Panel de Inicio: tres filas etiqueta / valor, con una barra fina para disco y memoria
+function Draw-GuiEstado($p, $e) {
+    $C = $global:GuiCol; $F = $global:GuiF; $est = $script:GuiEstadoDatos
+    $g = $e.Graphics
+    $filas = @(@(('Disco ' + $env:SystemDrive), $est.Disco, $est.DiscoPct, ''), @('Memoria', $est.Ram, $est.RamPct, ''), @((Get-GuiTexto '~Ultimo an~alisis'), $est.Nota, -1, $est.NotaCol))
+    $fl = [Windows.Forms.TextFormatFlags]'Left, VerticalCenter, EndEllipsis, NoPrefix, SingleLine'
+    $alto = Px 34; $y = Px 10; $xv = Px 150; $wb = Px 160
+    foreach ($fila in $filas) {
+        [Windows.Forms.TextRenderer]::DrawText($g, $fila[0], $F.Normal, (New-Object Drawing.Rectangle((Px 18), $y, ($xv - (Px 24)), $alto)), $C.Secund, $fl)
+        $col = $C.Texto; if ($fila[3]) { $col = $C[$fila[3]] }
+        $wt = $p.ClientSize.Width - $xv - (Px 18); if ($fila[2] -ge 0) { $wt -= $wb + (Px 20) }
+        [Windows.Forms.TextRenderer]::DrawText($g, $fila[1], $F.Normal, (New-Object Drawing.Rectangle($xv, $y, $wt, $alto)), $col, $fl)
+        if ($fila[2] -ge 0) {
+            $xb = $p.ClientSize.Width - $wb - (Px 18); $yb = $y + [int](($alto - (Px 6)) / 2)
+            $br = New-Object Drawing.SolidBrush($C.Celda); $g.FillRectangle($br, $xb, $yb, $wb, (Px 6)); $br.Dispose()
+            $cf = $C.Acento; if ($fila[2] -ge 85) { $cf = $C.Aviso }
+            $br = New-Object Drawing.SolidBrush($cf); $g.FillRectangle($br, $xb, $yb, [int]($wb * [math]::Min(100, $fila[2]) / 100), (Px 6)); $br.Dispose()
+        }
+        $y += $alto
+    }
 }
 
 # Ultimo analisis guardado en el historial (lo muestran la consola y la ventana); $null si todavia no hay
@@ -9355,62 +9379,6 @@ function Find-OpcionConsola([string]$texto) {
     $n = (Read-Host '   Numero de la opcion (ENTER = volver al menu)').Trim()
     if ($n -match '^\d+$') { return $n }
     return ''
-}
-
-function New-GuiTarjeta([string]$titulo, [string]$valor, [string]$nota, $colorValor) {
-    $C = $global:GuiCol; $F = $global:GuiF
-    $p = New-Object Windows.Forms.Panel; $p.BackColor = $C.Borde; $p.Padding = New-Object Windows.Forms.Padding(1)
-    $in = New-Object Windows.Forms.Panel; $in.Dock = 'Fill'; $in.BackColor = $C.Panel
-    $a = New-GuiLabel $titulo $F.Chico $C.Secund; $a.Location = New-Object Drawing.Point((Px 16), (Px 12))
-    $b = New-GuiLabel $valor $F.Grande $colorValor; $b.Location = New-Object Drawing.Point((Px 13), (Px 30))
-    $n3 = New-GuiLabel $nota $F.Chico $C.Secund; $n3.Location = New-Object Drawing.Point((Px 16), (Px 72))
-    $in.Controls.AddRange(@($a, $b, $n3)); $p.Controls.Add($in)
-    $p.Height = Px 102
-    return $p
-}
-
-# Bloque de accion: toda la superficie abre la opcion. El principal va relleno de color; los otros, con borde.
-function New-GuiAccion([int]$n, [string]$titulo, [string]$texto, [bool]$principal) {
-    $C = $global:GuiCol; $F = $global:GuiF
-    $p = New-Object Windows.Forms.Panel; $p.Padding = New-Object Windows.Forms.Padding(1); $p.Cursor = [Windows.Forms.Cursors]::Hand; $p.Tag = $n
-    $in = New-Object Windows.Forms.Panel; $in.Dock = 'Fill'; $in.Tag = $n; $in.Cursor = [Windows.Forms.Cursors]::Hand
-    if ($principal) { $p.BackColor = $C.Acento; $in.BackColor = $C.Acento; $ct = $C.AcentoTexto; $cs = $C.AcentoTexto }
-    else { $p.BackColor = $C.Borde; $in.BackColor = $C.Panel; $ct = $C.Texto; $cs = $C.Secund }
-    $t = New-GuiLabel $titulo $F.Accion $ct; $t.Location = New-Object Drawing.Point((Px 18), (Px 14))
-    $d = New-GuiLabel $texto $F.Normal $cs; $d.AutoSize = $false; $d.Location = New-Object Drawing.Point((Px 18), (Px 44))
-    $d.Size = New-Object Drawing.Size((Px 300), (Px 44))
-    $o = New-GuiLabel ('Opci~on ' + $n) $F.Chico $cs; $o.Location = New-Object Drawing.Point((Px 18), (Px 90))
-    $in.Controls.AddRange(@($t, $d, $o)); $p.Controls.Add($in)
-    foreach ($x in @($p, $in, $t, $d, $o)) {
-        $x.Tag = $n; $x.Cursor = [Windows.Forms.Cursors]::Hand
-        $x.Add_Click({ param($s, $e) Start-OpcionGui -N ([int]$s.Tag) })
-        if (-not $principal) {
-            $x.Add_MouseEnter({ param($s, $e) $b = $s; while ($b.Parent -and $b.Parent.Tag -eq $b.Tag) { $b = $b.Parent }; $b.BackColor = $global:GuiCol.Acento })
-            $x.Add_MouseLeave({ param($s, $e) $b = $s; while ($b.Parent -and $b.Parent.Tag -eq $b.Tag) { $b = $b.Parent }
-                if (-not $b.ClientRectangle.Contains($b.PointToClient([Windows.Forms.Cursor]::Position))) { $b.BackColor = $global:GuiCol.Borde } })
-        }
-    }
-    $p.Height = Px 120
-    return $p
-}
-
-function Set-GuiInicioLayout {
-    $pg = $script:GuiPagInicio; $L = $script:GuiInicio
-    if (-not $pg -or -not $L) { return }
-    $w = $pg.ClientSize.Width; $gap = Px 14
-    $y = 0
-    $L.Titulo1.Location = New-Object Drawing.Point(0, $y); $y += Px 38
-    $tw = [int](($w - 2 * $gap) / 3)
-    for ($i = 0; $i -lt 3; $i++) { $L.Tarjetas[$i].SetBounds(($i * ($tw + $gap)), $y, $tw, $L.Tarjetas[$i].Height) }
-    $y += $L.Tarjetas[0].Height + (Px 30)
-    $L.Titulo2.Location = New-Object Drawing.Point(0, $y); $y += Px 38
-    $L.Acciones[0].SetBounds(0, $y, $w, $L.Acciones[0].Height); $y += $L.Acciones[0].Height + $gap
-    $aw = [int](($w - $gap) / 2)
-    $L.Acciones[1].SetBounds(0, $y, $aw, $L.Acciones[1].Height)
-    $L.Acciones[2].SetBounds(($aw + $gap), $y, ($w - $aw - $gap), $L.Acciones[2].Height)
-    $y += $L.Acciones[1].Height + (Px 26)
-    $L.Ayuda.SetBounds(0, $y, $w, (Px 44))
-    foreach ($a in $L.Acciones) { $a.Controls[0].Controls[1].Width = [math]::Max((Px 120), $a.Width - (Px 38)) }
 }
 
 function Show-GuiMenu {
@@ -9483,27 +9451,8 @@ function Show-GuiMenu {
     $cont = New-Object Windows.Forms.Panel; $cont.Dock = 'Fill'; $cont.BackColor = $C.Fondo
     $cont.Padding = New-Object Windows.Forms.Padding((Px 32), (Px 24), (Px 32), (Px 22))
 
-    # Pagina de inicio
-    $pagIni = New-Object Windows.Forms.Panel; $pagIni.Dock = 'Fill'; $pagIni.BackColor = $C.Fondo; $pagIni.AutoScroll = $true
-    $colNota = $C.Texto; if ($est.NotaCol) { $colNota = $C[$est.NotaCol] }
-    $colRam = $C.Texto; if ($est.RamAlta) { $colRam = $C.Aviso }
-    $L = @{
-        Titulo1  = (New-GuiLabel 'Este equipo ahora' $F.Seccion $C.Texto)
-        Tarjetas = @((New-GuiTarjeta 'Espacio libre' $est.Libre $est.LibreNota $C.Texto),
-                     (New-GuiTarjeta 'Memoria RAM' $est.Ram $est.RamNota $colRam),
-                     (New-GuiTarjeta '~Ultimo an~alisis' $est.Nota $est.NotaTexto $colNota))
-        Titulo2  = (New-GuiLabel 'Por d~onde empezar' $F.Seccion $C.Texto)
-        Acciones = @((New-GuiAccion 1 'Dejar al 100%' 'Revisa el equipo, arregla todo lo que se puede arreglar y reinicia solo si hace falta, hasta terminar. Al final abre el informe.' $true),
-                     (New-GuiAccion 4 'Solo revisar' 'Diagn~ostico completo sin cambiar nada: puntuaci~on, ficha t~ecnica, seguridad e historial en un informe.' $false),
-                     (New-GuiAccion 92 'Acelerar inteligente' 'Detecta qu~e frena a este equipo y aplica solo los ajustes que le sirven. Todo se puede deshacer.' $false))
-        Ayuda    = (New-GuiLabel ('Las ' + $script:GuiOpciones.Count + ' herramientas est~an en las secciones de la izquierda. En el buscador puedes escribir lo que necesitas (disco, virus, impresora) o el n~umero de una opci~on y pulsar Enter.') $F.Chico $C.Secund)
-    }
-    $L.Ayuda.AutoSize = $false
-    $pagIni.Controls.AddRange(@($L.Titulo1, $L.Titulo2, $L.Ayuda) + $L.Tarjetas + $L.Acciones)
-    $script:GuiInicio = $L
-
     # Pagina de lista (una seccion o resultados de busqueda)
-    $pagLis = New-Object Windows.Forms.Panel; $pagLis.Dock = 'Fill'; $pagLis.BackColor = $C.Fondo; $pagLis.Visible = $false
+    $pagLis = New-Object Windows.Forms.Panel; $pagLis.Dock = 'Fill'; $pagLis.BackColor = $C.Fondo
     $tSec = New-GuiLabel '' $F.Seccion $C.Texto; $tSec.AutoSize = $false; $tSec.Dock = 'Top'; $tSec.Height = (Px 34)
     $sSec = New-GuiLabel '' $F.Chico $C.Secund; $sSec.AutoSize = $false; $sSec.Dock = 'Top'; $sSec.Height = (Px 30)
     $marco = New-Object Windows.Forms.Panel; $marco.Dock = 'Fill'; $marco.BackColor = $C.Borde; $marco.Padding = New-Object Windows.Forms.Padding(1)
@@ -9511,10 +9460,19 @@ function Show-GuiMenu {
     $lista.DrawMode = 'OwnerDrawFixed'; $lista.ItemHeight = (Px 60); $lista.BackColor = $C.Panel; $lista.Font = $F.Normal
     $marco.Controls.Add($lista)
     $sep = New-Object Windows.Forms.Panel; $sep.Dock = 'Bottom'; $sep.Height = (Px 14); $sep.BackColor = $C.Fondo
+    $script:GuiEstadoDatos = $est
+    $panelEst = New-Object Windows.Forms.Panel; $panelEst.Dock = 'Top'; $panelEst.Height = (Px 136); $panelEst.BackColor = $C.Fondo
+    $panelEst.Padding = New-Object Windows.Forms.Padding(0, 0, 0, (Px 18))
+    $marcoEst = New-Object Windows.Forms.Panel; $marcoEst.Dock = 'Fill'; $marcoEst.BackColor = $C.Borde; $marcoEst.Padding = New-Object Windows.Forms.Padding(1)
+    $hojaEst = New-Object Windows.Forms.Panel; $hojaEst.Dock = 'Fill'; $hojaEst.BackColor = $C.Panel
+    $hojaEst.Add_Paint({ param($s, $e) Draw-GuiEstado $s $e }); $hojaEst.Add_Resize({ param($s, $e) $s.Invalidate() })
+    $marcoEst.Controls.Add($hojaEst); $panelEst.Controls.Add($marcoEst)
+    $tEst = New-GuiLabel 'Este equipo' $F.Seccion $C.Texto; $tEst.AutoSize = $false; $tEst.Dock = 'Top'; $tEst.Height = (Px 40)
     $det = New-Object Windows.Forms.Panel; $det.Dock = 'Bottom'; $det.Height = (Px 92); $det.BackColor = $C.Borde; $det.Padding = New-Object Windows.Forms.Padding(1)
     $detIn = New-Object Windows.Forms.Panel; $detIn.Dock = 'Fill'; $detIn.BackColor = $C.Panel
-    $dT = New-GuiLabel '' $F.Fuerte $C.Texto; $dT.AutoSize = $false
-    $dT.Location = New-Object Drawing.Point((Px 18), (Px 14)); $dT.Size = New-Object Drawing.Size((Px 400), (Px 24))
+    # Con ancho fijo WinForms estira el espacio entre letras cuando el texto casi no cabe: el titulo toma su ancho natural
+    $dT = New-GuiLabel '' $F.Fuerte $C.Texto
+    $dT.Location = New-Object Drawing.Point((Px 18), (Px 14))
     $dD = New-GuiLabel '' $F.Chico $C.Secund; $dD.AutoSize = $false; $dD.AutoEllipsis = $true
     $dD.Location = New-Object Drawing.Point((Px 18), (Px 40)); $dD.Size = New-Object Drawing.Size((Px 400), (Px 40))
     $bEje = New-GuiBoton 'Ejecutar' $true
@@ -9525,13 +9483,15 @@ function Show-GuiMenu {
     $acc.Controls.AddRange(@($bSim, $bEje))
     $detIn.Controls.AddRange(@($dT, $dD, $acc))
     $det.Controls.Add($detIn)
-    $pagLis.Controls.AddRange(@($marco, $sep, $det, $sSec, $tSec))
-    $cont.Controls.AddRange(@($pagIni, $pagLis))
+    $estado2 = New-Object Windows.Forms.Panel; $estado2.Dock = 'Top'; $estado2.Height = $tEst.Height + $panelEst.Height; $estado2.BackColor = $C.Fondo
+    $estado2.Controls.AddRange(@($panelEst, $tEst))
+    $pagLis.Controls.AddRange(@($marco, $sep, $det, $sSec, $tSec, $estado2))
+    $cont.Controls.Add($pagLis)
 
     $form.Controls.AddRange(@($cont, $bordeIzq, $izq, $bordePie, $pie, $encab))
 
     $script:GuiForm = $form; $script:GuiNav = $nav; $script:GuiBuscar = $buscar; $script:GuiLista = $lista
-    $script:GuiPagInicio = $pagIni; $script:GuiPagLista = $pagLis; $script:GuiTituloSec = $tSec; $script:GuiSubSec = $sSec
+    $script:GuiPanelEstado = $estado2; $script:GuiTituloSec = $tSec; $script:GuiSubSec = $sSec
     $script:GuiDetTitulo = $dT; $script:GuiDetDesc = $dD; $script:GuiEjecutar = $bEje; $script:GuiSimular = $bSim; $script:GuiEstado = $estado
 
     # ----- Eventos -----
@@ -9561,9 +9521,8 @@ function Show-GuiMenu {
     })
     $bMan.Add_Click({ Open-Manual })
     $bCon.Add_Click({ $global:GuiSalida = 'consola'; $script:GuiForm.Close() })
-    $pagIni.Add_Resize({ Set-GuiInicioLayout })
-    $detIn.Add_Resize({ param($s, $e) $w = [math]::Max((Px 160), $s.ClientSize.Width - $s.Controls[2].Width - (Px 36)); $s.Controls[0].Width = $w; $s.Controls[1].Width = $w })
-    $form.Add_Shown({ Set-GuiInicioLayout; try { [void][MGWin]::SendMessage($script:GuiBuscar.Handle, 0x1501, [IntPtr]1, (Get-GuiTexto 'Buscar o escribir un n~umero')) } catch {} })
+    $detIn.Add_Resize({ param($s, $e) $w = [math]::Max((Px 160), $s.ClientSize.Width - $s.Controls[2].Width - (Px 36)); $s.Controls[1].Width = $w })
+    $form.Add_Shown({ try { [void][MGWin]::SendMessage($script:GuiBuscar.Handle, 0x1501, [IntPtr]1, (Get-GuiTexto 'Buscar o escribir un n~umero')) } catch {} })
 
     $nav.SelectedIndex = 0
     Update-ListaGui
@@ -9573,7 +9532,7 @@ function Show-GuiMenu {
     $captura = $null
     if ($env:OPT_ARGS -match '--captura-gui\s+("[^"]+"|\S+)') { $captura = $Matches[1].Trim('"') }
     if ($captura) {
-        $form.Show(); Set-GuiInicioLayout
+        $form.Show()
         if ($env:OPT_ARGS -match '--seccion\s+(\d+)') { $nav.SelectedIndex = [int]$Matches[1]; if ($lista.Items.Count -gt 1) { $lista.SelectedIndex = 1 } }
         if ($env:OPT_ARGS -match '--buscar\s+(\S+)') { $buscar.Text = $Matches[1] }
         for ($i = 0; $i -lt 6; $i++) { [Windows.Forms.Application]::DoEvents(); Start-Sleep -Milliseconds 120 }
