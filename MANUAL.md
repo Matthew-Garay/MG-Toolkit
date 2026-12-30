@@ -77,7 +77,7 @@ Cuando el programa pregunta, responde:
 **Hacer todo (terminan con un informe)**
 - **1** **Dejar al 100%**: revisa, hace el mantenimiento completo, arregla cada pendiente, **reinicia solo y continúa al iniciar sesión** hasta que no quede nada que el software pueda arreglar (máximo 5 rondas). Después de cada reinicio hay 15 segundos para cancelar con la tecla `C`. Si se interrumpe, la opción 100 lo retoma donde se quedó. Incluye limpieza de navegadores y papelera, cierre de procesos innecesarios, los ajustes de velocidad de la opción 89 que no necesitan preguntar y el reinicio de servicios trabados
 - **92** **Acelerar inteligente**: revisa qué frena al equipo, propone un perfil (PC vieja, laptop o moderna) que puedes cambiar, aplica solo lo útil para ese perfil y muestra el antes y el después. Lo de hardware (SSD, RAM, pasta térmica, XMP en la BIOS) queda como recomendación. Puede reiniciar y medir el encendido solo. Todo se deshace con la opción **21**. Si hay **dos antivirus activos**, ofrece desinstalar el que no es de Microsoft (Defender se activa solo) y, si quedan restos, indica la herramienta oficial de limpieza del fabricante
-- Las opciones **1**, **3** y **92** abren una **ventana de progreso** con cada paso en vivo; el botón **Cancelar** equivale a Ctrl+C. Las preguntas se siguen respondiendo en la consola
+- Las opciones **1**, **3** y **92** muestran cada paso en vivo en la ventana; el botón **Cancelar** equivale a Ctrl+C. Las preguntas aparecen como cuadros dentro de la ventana (Sí, No o Sí a todo, o un campo de texto)
 - **2** Todo preguntando paso a paso · **3** Todo automático · **4** Solo revisar (no cambia nada)
 - Todos muestran una barra de progreso ("Paso 3 de 12") y terminan con un panel de **antes y después** en colores
 
@@ -278,17 +278,27 @@ Es lo que se abre con doble clic en `MG Toolkit.bat`. Sigue el tema claro u oscu
 
 | Zona | Qué hace |
 |---|---|
-| Inicio | Espacio libre, RAM en uso y la puntuación del último análisis. Debajo, las tres formas de empezar: **Dejar al 100%**, **Solo revisar** y **Acelerar inteligente**. Un clic en cualquiera la abre. |
+| Inicio | Espacio libre, RAM en uso y la puntuación del último análisis. Debajo, las formas de empezar: **Dejar al 100%**, **Solo revisar**, **Acelerar inteligente** y **Modo guiado**. Un clic en cualquiera la abre. |
 | Secciones (izquierda) | Las mismas del menú de consola, con cuántas herramientas tiene cada una. |
 | Lista | Cada herramienta con su número y una línea que explica qué hace (sale de este manual: si `MANUAL.md` no está junto al `.bat`, la lista muestra solo los títulos). Doble clic o `Enter` la abre. |
 | Buscador | Busca en títulos y descripciones sin importar los acentos: *bateria* encuentra *Batería*. Si escribes un número y pulsas `Enter`, abre esa opción. `Esc` lo borra; `Ctrl+F` vuelve a él. |
-| Ejecutar | Abre la herramienta en su propia ventana de consola; si pregunta algo, se responde ahí. La ventana principal sigue abierta para elegir otra. |
+| Ejecutar | Corre la herramienta dentro de esta misma ventana, sin abrir otra consola. Lo que hace aparece en la página de actividad y, si pregunta algo, se responde en un cuadro. Al pulsar **Volver** regresas a la lista para elegir otra. |
 | Probar sin cambiar nada | Igual, en modo simulación (`--dry-run`): muestra lo que haría, sin aplicarlo. |
 | Pie | Carpeta de informes, este manual y **Menú de consola** (cierra la ventana y abre el menú de texto de siempre). |
 
 La ventana no duplica la lógica: cada herramienta es la misma opción del menú de consola. Las opciones 86 a 89 (simulación, informes, opciones avanzadas y manual) son botones de la ventana o solo existen en la consola.
 
-**Ventana de progreso** (opciones 1, 3 y 92): muestra el paso actual, el porcentaje y cada acción con un punto de color: verde, salió bien; ámbar, aviso; rojo, error; azul, el programa espera una respuesta en la consola. Cerrarla mientras trabaja equivale a *Cancelar*. Al terminar muestra el resultado y los botones **Abrir informe** y **Ver registro**.
+**La ventana y la consola son independientes.** La ventana nunca abre una consola para ejecutar una herramienta, y el menú de consola (`--consola`) no abre ventanas. Las dos formas usan las mismas opciones, pero cada una muestra y pregunta a su manera.
+
+**Página de actividad** (cualquier opción que se ejecuta): muestra el paso actual, el porcentaje y cada acción con un punto de color: verde, salió bien; ámbar, aviso; rojo, error; azul, una pregunta pendiente. Cerrar la ventana mientras trabaja equivale a *Cancelar*: el paso en curso termina y la ventana se cierra. Al terminar muestra el resultado y los botones **Volver**, **Abrir informe** y **Ver registro**.
+
+### Modo guiado
+
+Para quien no sabe por dónde empezar. Eliges lo que le pasa al equipo y la ventana te lleva paso a paso:
+
+- **Mi PC va lenta**, **Me queda poco espacio en el disco**, **Creo que tengo un virus**, **No hay internet o va muy lento**, **Windows o programas fallan** y **Solo quiero revisar, sin cambiar nada**.
+- Cada paso es una opción normal del menú, con su descripción de este manual. Antes de hacerlo puedes **probarlo sin cambiar nada**, **ejecutarlo** o **saltarlo**. Al terminar, la guía dice cuántos pasos hiciste.
+- Los pasos que cambian algo hacen las mismas preguntas de siempre (Sí, No, Sí a todo).
 
 ### Ejecutar una sola opción
 

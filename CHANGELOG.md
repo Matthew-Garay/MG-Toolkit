@@ -2,6 +2,11 @@
 
 ## Sin publicar (rediseño v3, fases 0 y 1)
 
+- **Ventana y consola separadas:** la ventana ya no abre una consola por cada herramienta. Las opciones corren dentro de la misma ventana y sus preguntas aparecen como cuadros (Sí, No, Sí a todo y campos de texto). El menú de consola (`--consola`) sigue igual y no abre ventanas.
+- **Modo guiado en la ventana:** eliges un problema (PC lenta, poco espacio, virus, internet, Windows) y la guía explica cada paso antes de ejecutarlo. Cada paso se puede probar sin cambiar nada, ejecutar o saltar.
+- **Ventana:** se quitó la barra horizontal de la página de inicio, las tarjetas y textos se ajustan al ancho, y el pie ya no habla de ventanas aparte.
+- **Correcciones:** al arrancar ya no aparece un error de registro antes de que la ventana exista. Si se pulsa Volver mientras se imprime el resumen, el clic ya no se pierde.
+
 - **Seguridad (fase 1):**
   - La tarea semanal (opción 85) ya no ejecuta una copia en `ProgramData\MGToolkit` si esa carpeta pertenece a otro usuario o si los usuarios normales pueden escribir en ella. Se arregla al programarla.
   - Los datos de `ProgramData` (historial, estado de reanudación, velocidad) solo se leen si la carpeta es segura.
@@ -12,7 +17,7 @@
   - La contraseña de una carpeta de red se guarda con `CredWrite` en vez de `cmdkey /pass:`, así no aparece en la línea de comandos.
   - Si no se pueden borrar los archivos con claves Wi-Fi exportadas, el programa lo avisa en pantalla en vez de callar.
   - Limpiar carpetas temporales no entra en las uniones (carpetas enlazadas) ni las borra.
-- **Pruebas:** 83 pruebas (antes 64), 0 fallos, 1 pendiente. Las nuevas cubren deshacer, simulación, carpetas, la elevación, HVCI, la credencial de red y la validación de `ProgramData`.
+- **Pruebas:** 88 pruebas (antes 64), 0 fallos, 1 pendiente. Las nuevas cubren deshacer, simulación, carpetas, la elevación, HVCI, la credencial de red y la validación de `ProgramData`. Las 5 de la ventana comprueban que no se abren consolas y que cada paso del modo guiado es una opción del menú.
 - **Probado solo en este equipo, sin administrador:** las pruebas de carpeta de instalación comprueban una carpeta del usuario normal; la protección de `ProgramData` que aplica permisos (`Set-InstallDirSafe`), la tarea semanal y la escritura de la credencial en una sesión elevada no se han probado en Windows real.
 - **Pendiente:** la opción 21 aún no guarda la energía, los efectos visuales ni los juegos antes de cambiarlos; siguen con valores fijos. Queda en `tests/Pendientes.Tests.ps1`, que muestra el fallo como PENDIENTE y no cuenta como error.
 

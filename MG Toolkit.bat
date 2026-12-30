@@ -143,6 +143,7 @@ $global:Fix100Resume = ($env:OPT_ARGS -match '--continuar-100')
 $global:SpeedResume  = ($env:OPT_ARGS -match '--continuar-acelerar')
 # Doble clic (sin argumentos) abre la ventana; --consola abre el menu de texto de siempre
 $global:GuiMode     = ($env:OPT_ARGS -match '--gui|--captura-gui') -or (([string]$env:OPT_ARGS).Trim() -eq '')
+$global:GuiInline = $false   # true mientras la ventana ejecuta una opcion: nada se escribe en una consola aparte
 $global:OpcionUnica = $null
 if ($env:OPT_ARGS -match '--opcion\s+(\d+)') { $global:OpcionUnica = $Matches[1] }
 if ($global:Maint) { $global:LogDir = Join-Path $env:ProgramData 'MGToolkit\Logs' }
@@ -187,7 +188,7 @@ function Reset-Cancel { if ($global:CtrlCOk) { [MGCtrlC]::Hit = $false } }
 function Write-Log([string]$msg) {
     $line = (Get-Date -Format 'yyyy-MM-dd HH:mm:ss') + '  ' + $msg
     try { Add-Content -LiteralPath $global:LogFile -Value $line } catch {}
-    Add-GuiLog ((Get-Date -Format 'HH:mm:ss') + '  ' + $msg)
+    if ($global:Gui) { Add-GuiLog ((Get-Date -Format 'HH:mm:ss') + '  ' + $msg) }
 }
 
 $osInfo = Get-CimInstance Win32_OperatingSystem
@@ -388,70 +389,129 @@ function New-GuiLabel([string]$texto, $fuente, $color) {
 
 # ---------- Ventana de progreso: el usuario ve cada paso y cada accion en vivo ----------
 # La consola sigue funcionando igual; la ventana solo muestra. Se actualiza en cada paso y en cada linea del log.
+# ---------- Ventana: el progreso, el registro y las preguntas viven dentro de la ventana principal ----------
+# Solo mientras $global:GuiInline es $true (la interfaz grafica ejecuta una opcion). En el menu de consola
+# estas funciones llaman al cmdlet de siempre: la consola no cambia y no se abre ninguna ventana nueva.
+$global:GuiPendiente = ''
+
+function Write-Host {
+    [CmdletBinding()]
+    param(
+        [Parameter(Position = 0, ValueFromPipeline = $true, ValueFromRemainingArguments = $true)] [object[]]$Object,
+        [switch]$NoNewline,
+        [ConsoleColor]$ForegroundColor,
+        [ConsoleColor]$BackgroundColor
+    )
+    process {
+        if (-not $global:GuiInline) {
+            $p = @{ Object = $Object }
+            if ($NoNewline) { $p['NoNewline'] = $true }
+            if ($PSBoundParameters.ContainsKey('ForegroundColor')) { $p['ForegroundColor'] = $ForegroundColor }
+            if ($PSBoundParameters.ContainsKey('BackgroundColor')) { $p['BackgroundColor'] = $BackgroundColor }
+            Microsoft.PowerShell.Utility\Write-Host @p
+            return
+        }
+        $txt = [string]$global:GuiPendiente + (($Object | ForEach-Object { [string]$_ }) -join ' ')
+        if ($NoNewline) { $global:GuiPendiente = $txt; return }
+        $global:GuiPendiente = ''
+        foreach ($l in @($txt -split "`r?`n|`r")) {
+            if ($l.Trim()) { Add-GuiLog ((Get-Date -Format 'HH:mm:ss') + '  ' + $l.TrimEnd()) }
+        }
+    }
+}
+
+function Read-Host {
+    [CmdletBinding()]
+    param([Parameter(Position = 0)] [object]$Prompt, [switch]$AsSecureString)
+    if (-not $global:GuiInline) {
+        if ($AsSecureString) { return (Microsoft.PowerShell.Utility\Read-Host -Prompt ([string]$Prompt) -AsSecureString) }
+        return (Microsoft.PowerShell.Utility\Read-Host -Prompt ([string]$Prompt))
+    }
+    if (Test-Cancel) { Stop-GuiTarea }
+    $txt = Show-GuiEntrada ([string]$Prompt) ([bool]$AsSecureString)
+    if ($null -eq $txt) { Stop-GuiTarea }
+    if ($AsSecureString) { return (ConvertTo-SecureString -String $txt -AsPlainText -Force) }
+    return $txt
+}
+
+# Cancelar desde la ventana: activa el Ctrl+C (cada paso se detiene) y corta la pregunta en curso
+function Stop-GuiTarea {
+    if ($global:CtrlCOk) { [MGCtrlC]::Hit = $true }
+    throw 'Cancelado desde la ventana'
+}
+
+# Ajusta la altura de un texto con saltos de linea para que no se monte sobre lo que sigue
+function Set-GuiTextoAlto($lbl, [string]$texto, [int]$ancho) {
+    $alto = [Windows.Forms.TextRenderer]::MeasureText($texto, $global:GuiF.Normal, (New-Object Drawing.Size($ancho, 0)), [Windows.Forms.TextFormatFlags]'WordBreak').Height
+    $lbl.AutoSize = $false; $lbl.Size = New-Object Drawing.Size($ancho, ($alto + 4))
+}
+
+# Pregunta de si / no dentro de la ventana. Devuelve 'Yes', 'No' o 'Ignore' (si a todo)
+function Show-GuiDialogo([string]$pregunta, [bool]$conTodo) {
+    $C = $global:GuiCol; $F = $global:GuiF
+    $dlg = New-Object Windows.Forms.Form
+    $dlg.Text = 'MG Toolkit'; $dlg.FormBorderStyle = 'FixedDialog'; $dlg.MaximizeBox = $false; $dlg.MinimizeBox = $false
+    $dlg.ShowInTaskbar = $false; $dlg.StartPosition = 'CenterParent'; $dlg.BackColor = $C.Panel; $dlg.ForeColor = $C.Texto; $dlg.Font = $F.Normal
+    $t = New-GuiLabel $pregunta $F.Normal $C.Texto
+    $t.Location = New-Object Drawing.Point((Px 24), (Px 22)); Set-GuiTextoAlto $t (Get-GuiTexto $pregunta) (Px 470)
+    $pie = New-Object Windows.Forms.FlowLayoutPanel; $pie.FlowDirection = 'RightToLeft'; $pie.WrapContents = $false
+    $pie.Dock = 'Bottom'; $pie.Height = (Px 70); $pie.BackColor = $C.Fondo; $pie.Padding = New-Object Windows.Forms.Padding(0, (Px 16), (Px 18), 0)
+    $si = New-GuiBoton 'S~i' $true; $si.DialogResult = 'Yes'
+    $no = New-GuiBoton 'No'; $no.DialogResult = 'No'
+    $pie.Controls.Add($si); $pie.Controls.Add($no)
+    if ($conTodo) { $todo = New-GuiBoton 'S~i a todo (sin volver a preguntar)' $false; $todo.DialogResult = 'Ignore'; $pie.Controls.Add($todo) }
+    $dlg.Controls.Add($t); $dlg.Controls.Add($pie)
+    $dlg.ClientSize = New-Object Drawing.Size((Px 520), ($t.Top + $t.Height + (Px 26) + $pie.Height))
+    $dlg.AcceptButton = $si; $dlg.CancelButton = $no
+    Set-GuiDarkTitle $dlg
+    $r = $dlg.ShowDialog($script:GuiForm)
+    $dlg.Dispose()
+    return [string]$r
+}
+
+# Pregunta de texto dentro de la ventana (reemplaza a Read-Host). Devuelve $null si se cancela
+function Show-GuiEntrada([string]$pregunta, [bool]$secreta = $false) {
+    $C = $global:GuiCol; $F = $global:GuiF
+    $dlg = New-Object Windows.Forms.Form
+    $dlg.Text = 'MG Toolkit'; $dlg.FormBorderStyle = 'FixedDialog'; $dlg.MaximizeBox = $false; $dlg.MinimizeBox = $false
+    $dlg.ShowInTaskbar = $false; $dlg.StartPosition = 'CenterParent'; $dlg.BackColor = $C.Panel; $dlg.ForeColor = $C.Texto; $dlg.Font = $F.Normal
+    $t = New-GuiLabel $pregunta $F.Normal $C.Texto
+    $t.Location = New-Object Drawing.Point((Px 24), (Px 22)); Set-GuiTextoAlto $t (Get-GuiTexto $pregunta) (Px 470)
+    $caja = New-Object Windows.Forms.TextBox; $caja.Font = $F.Normal; $caja.BorderStyle = 'FixedSingle'
+    $caja.Location = New-Object Drawing.Point((Px 24), ($t.Top + $t.Height + (Px 14))); $caja.Size = New-Object Drawing.Size((Px 472), (Px 30))
+    if ($secreta) { $caja.UseSystemPasswordChar = $true }
+    $pie = New-Object Windows.Forms.FlowLayoutPanel; $pie.FlowDirection = 'RightToLeft'; $pie.WrapContents = $false
+    $pie.Dock = 'Bottom'; $pie.Height = (Px 70); $pie.BackColor = $C.Fondo; $pie.Padding = New-Object Windows.Forms.Padding(0, (Px 16), (Px 18), 0)
+    $ok = New-GuiBoton 'Aceptar' $true; $ok.DialogResult = 'OK'
+    $no = New-GuiBoton 'Cancelar'; $no.DialogResult = 'Cancel'
+    $pie.Controls.Add($ok); $pie.Controls.Add($no)
+    $dlg.Controls.Add($t); $dlg.Controls.Add($caja); $dlg.Controls.Add($pie)
+    $dlg.ClientSize = New-Object Drawing.Size((Px 520), ($caja.Top + $caja.Height + (Px 22) + $pie.Height))
+    $dlg.AcceptButton = $ok; $dlg.CancelButton = $no; $dlg.ActiveControl = $caja
+    Set-GuiDarkTitle $dlg
+    $r = $dlg.ShowDialog($script:GuiForm)
+    $res = $null; if ($r -eq 'OK') { $res = $caja.Text }
+    $dlg.Dispose()
+    return $res
+}
+
+# Abre la pagina de actividad para una tarea. Solo en la interfaz grafica; en la consola no hace nada.
 function Open-ProgressWindow([string]$title) {
-    if ($global:Maint -or $global:Gui) { return }
-    try {
-        Initialize-GuiBase
-        $C = $global:GuiCol; $F = $global:GuiF
-        $global:LastReportPath = $null
-        $win = New-Object Windows.Forms.Form
-        $win.Text = 'MG Toolkit - ' + $title
-        $win.ClientSize = New-Object Drawing.Size((Px 720), (Px 500))
-        $win.MinimumSize = New-Object Drawing.Size((Px 560), (Px 380))
-        $win.StartPosition = 'Manual'; $win.BackColor = $C.Panel; $win.ForeColor = $C.Texto; $win.Font = $F.Normal
-        $wa = [Windows.Forms.Screen]::PrimaryScreen.WorkingArea
-        $win.Left = [math]::Max($wa.Left, $wa.Right - $win.Width - (Px 24)); $win.Top = $wa.Top + (Px 40)
-
-        # Encabezado: tarea, paso actual, porcentaje y barra
-        # Los paneles se crean ya con el ancho de la ventana: los controles anclados a la derecha miden su margen al crearse
-        $top = New-Object Windows.Forms.Panel; $top.Dock = 'Top'; $top.Height = (Px 112); $top.Width = $win.ClientSize.Width; $top.BackColor = $C.Panel
-        $h = New-GuiLabel $title $F.Seccion $C.Texto; $h.Location = New-Object Drawing.Point((Px 24), (Px 16))
-        $pct = New-GuiLabel '0%' $F.Grande $C.Acento; $pct.AutoSize = $false; $pct.TextAlign = 'MiddleRight'
-        $pct.Size = New-Object Drawing.Size((Px 120), (Px 44)); $pct.Location = New-Object Drawing.Point(($top.Width - (Px 144)), (Px 10)); $pct.Anchor = 'Top, Right'
-        $step = New-GuiLabel 'Preparando...' $F.Normal $C.Secund; $step.AutoSize = $false
-        $step.Location = New-Object Drawing.Point((Px 24), (Px 50)); $step.Size = New-Object Drawing.Size(($top.Width - (Px 48)), (Px 24)); $step.Anchor = 'Top, Left, Right'
-        $track = New-Object Windows.Forms.Panel; $track.BackColor = $C.Celda
-        $track.Location = New-Object Drawing.Point((Px 24), (Px 86)); $track.Size = New-Object Drawing.Size(($top.Width - (Px 48)), (Px 6)); $track.Anchor = 'Top, Left, Right'
-        $fill = New-Object Windows.Forms.Panel; $fill.BackColor = $C.Acento; $fill.Dock = 'Left'; $fill.Width = 0
-        $track.Controls.Add($fill)
-        $top.Controls.AddRange(@($h, $pct, $step, $track))
-        $linea = New-Object Windows.Forms.Panel; $linea.Dock = 'Top'; $linea.Height = 1; $linea.BackColor = $C.Borde
-
-        # Registro: un punto de color por linea (verde bien, ambar aviso, rojo error, azul pregunta)
-        $cuerpo = New-Object Windows.Forms.Panel; $cuerpo.Dock = 'Fill'; $cuerpo.BackColor = $C.Panel
-        $cuerpo.Padding = New-Object Windows.Forms.Padding((Px 16), (Px 8), (Px 12), 0)
-        $log = New-Object Windows.Forms.ListBox; $log.Dock = 'Fill'; $log.BorderStyle = 'None'; $log.IntegralHeight = $false
-        $log.DrawMode = 'OwnerDrawFixed'; $log.ItemHeight = (Px 24); $log.BackColor = $C.Panel; $log.ForeColor = $C.Texto; $log.Font = $F.Chico
-        $log.Add_DrawItem({ param($s, $e) Draw-GuiLogItem $s $e })
-        $cuerpo.Controls.Add($log)
-
-        # Pie: resultado final y botones
-        $pie = New-Object Windows.Forms.Panel; $pie.Dock = 'Bottom'; $pie.Height = (Px 64); $pie.Width = $win.ClientSize.Width; $pie.BackColor = $C.Fondo
-        $botones = New-Object Windows.Forms.FlowLayoutPanel; $botones.FlowDirection = 'RightToLeft'; $botones.WrapContents = $false
-        $botones.Dock = 'Right'; $botones.Width = (Px 400); $botones.Padding = New-Object Windows.Forms.Padding(0, (Px 14), (Px 18), 0); $botones.BackColor = $C.Fondo
-        $btn = New-GuiBoton 'Cancelar'
-        $bInf = New-GuiBoton 'Abrir informe'; $bInf.Visible = $false
-        $bLog = New-GuiBoton 'Ver registro' $false -Enlace
-        $bLog.BackColor = $C.Fondo; $bLog.FlatAppearance.MouseOverBackColor = $C.Celda
-        foreach ($x in @($btn, $bInf, $bLog)) { $x.Margin = New-Object Windows.Forms.Padding((Px 8), 0, 0, 0); $botones.Controls.Add($x) }
-        $pie.Controls.Add($botones)
-        $btn.Add_Click({
-            if ($global:Gui.Done) { $global:Gui.Form.Close(); return }
-            if ($global:CtrlCOk) { [MGCtrlC]::Hit = $true }
-            $global:Gui.Button.Text = 'Cancelando...'; $global:Gui.Button.Enabled = $false
-        })
-        $bInf.Add_Click({ if ($global:LastReportPath) { try { Start-Process $global:LastReportPath } catch {} } })
-        $bLog.Add_Click({ try { Start-Process notepad.exe -ArgumentList ('"' + $global:LogFile + '"') } catch {} })
-        # Cerrar con la X mientras trabaja = cancelar (la tarea termina el paso en curso y se detiene)
-        $win.Add_FormClosing({ param($s, $e) if ($global:Gui -and -not $global:Gui.Done) { $e.Cancel = $true; $global:Gui.Button.PerformClick() } })
-        $track.Add_Resize({ if ($global:Gui) { $global:Gui.Fill.Width = [int]($global:Gui.Track.Width * $global:Gui.P / 100) } })
-
-        $win.Controls.AddRange(@($cuerpo, $pie, $linea, $top))
-        $global:Gui = @{ Form = $win; Step = $step; Fill = $fill; Track = $track; Pct = $pct; Log = $log; Button = $btn; Informe = $bInf; Done = $false; P = 0 }
-        Set-GuiDarkTitle $win
-        $win.Show()
-        [Windows.Forms.Application]::DoEvents()
-    } catch { $global:Gui = $null; Write-Log ('[AVISO] Sin ventana de progreso: ' + $_.Exception.Message) }
+    if (-not $global:GuiInline -or $global:Maint -or $global:Gui) { return }
+    $a = $script:GuiAct
+    $C = $global:GuiCol; $F = $global:GuiF
+    $global:LastReportPath = $null
+    $a.Titulo.Text = Get-GuiTexto $title
+    $a.Pct.Text = '0%'
+    $a.Step.Text = 'Preparando...'; $a.Step.ForeColor = $C.Secund; $a.Step.Font = $F.Normal
+    $a.Fill.Width = 0; $a.Fill.BackColor = $C.Acento
+    $a.Log.Items.Clear()
+    $a.Informe.Visible = $false
+    $a.Button.Text = 'Cancelar'; $a.Button.Enabled = $true; Set-GuiBoton $a.Button $false
+    $global:Gui = @{ Form = $script:GuiForm; Step = $a.Step; Fill = $a.Fill; Track = $a.Track; Pct = $a.Pct; Log = $a.Log; Button = $a.Button; Informe = $a.Informe; Done = $false; P = 0 }
+    $script:GuiVolver = $false
+    Show-GuiPagina 'Actividad'
+    Update-Gui
 }
 
 function Draw-GuiLogItem($lb, $e) {
@@ -499,23 +559,29 @@ function Add-GuiLog([string]$line) {
 }
 
 # Al terminar la ventana queda abierta con el resultado hasta que el usuario la cierra
+# Termina la actividad: muestra el resultado y el boton Volver. Wait-GuiVolver espera a que lo pulses.
 function Close-ProgressWindow([string]$final) {
     $g = $global:Gui
-    if (-not $g) { return }
-    try {
-        if ($g.Form.IsDisposed) { return }
-        $g.Done = $true
-        $C = $global:GuiCol
-        $color = $C.Ok
-        if ($global:Errors -gt 0) { $color = $C.Error } elseif ($global:Warnings -gt 0) { $color = $C.Aviso }
-        if (Test-Cancel) { $g.Step.Text = 'Cancelado'; $color = $C.Aviso }
-        else { $g.P = 100; $g.Fill.Width = $g.Track.Width; $g.Pct.Text = '100%'; $g.Step.Text = 'Terminado' }
-        if ($final) { $g.Step.Text = $final }
-        $g.Step.ForeColor = $color; $g.Step.Font = $global:GuiF.Fuerte; $g.Fill.BackColor = $color
-        if ($global:LastReportPath -and (Test-Path -LiteralPath $global:LastReportPath)) { $g.Informe.Visible = $true }
-        $g.Button.Text = 'Cerrar'; $g.Button.Enabled = $true; Set-GuiBoton $g.Button $true
-        $g.Form.Hide(); [void]$g.Form.ShowDialog()
-    } catch {} finally { $global:Gui = $null; try { $g.Form.Dispose() } catch {} }
+    if (-not $g -or -not $global:GuiInline) { return }
+    $C = $global:GuiCol
+    $color = $C.Ok
+    if ($global:Errors -gt 0) { $color = $C.Error } elseif ($global:Warnings -gt 0) { $color = $C.Aviso }
+    if (Test-Cancel) { $g.Step.Text = 'Cancelado'; $color = $C.Aviso }
+    else { $g.P = 100; $g.Fill.Width = $g.Track.Width; $g.Pct.Text = '100%'; $g.Step.Text = 'Terminado' }
+    if ($final) { $g.Step.Text = $final }
+    $g.Step.ForeColor = $color; $g.Step.Font = $global:GuiF.Fuerte; $g.Fill.BackColor = $color
+    if ($global:LastReportPath -and (Test-Path -LiteralPath $global:LastReportPath)) { $g.Informe.Visible = $true }
+    $g.Done = $true
+    $g.Button.Text = 'Volver'; $g.Button.Enabled = $true; Set-GuiBoton $g.Button $true
+    Update-Gui
+}
+
+# Espera a que el usuario pulse Volver. La ventana sigue respondiendo mientras tanto.
+function Wait-GuiVolver {
+    if (-not $global:Gui) { return }
+    if (-not $global:Gui.Done) { Close-ProgressWindow '' }
+    while (-not $script:GuiVolver -and -not $script:GuiSalirYa) { Update-Gui; Start-Sleep -Milliseconds 40 }
+    $global:Gui = $null
 }
 
 # $risky = $true: accion delicada, se pregunta siempre aunque se haya elegido "si a todo"
@@ -531,6 +597,14 @@ function Confirm-Action([string]$q, [bool]$autoAnswer = $false, [bool]$risky = $
         Write-Host ('  ' + $q + ' -> [si a todo]') -ForegroundColor DarkGray
         Write-Log ('[SI A TODO] ' + $q)
         return $true
+    }
+    if ($global:GuiInline) {
+        $r = Show-GuiDialogo $q (-not $risky)
+        if (Test-Cancel) { return $false }
+        if ($r -eq 'Ignore') { $global:YesAll = $true; Write-Log ('[SI A TODO] activado en: ' + $q); return $true }
+        $ok = ($r -eq 'Yes')
+        if ($ok) { Write-Log ('[SI] ' + $q) } else { Write-Log ('[NO] ' + $q) }
+        return $ok
     }
     $opts = '(S = si / N = no / T = si a todo)'
     if ($risky) { $opts = '(S = si / N = no)' }
@@ -553,7 +627,7 @@ function Add-Result([string]$st, [string]$desc, [string]$msg) {
     [void]$global:StepLog.Add((New-Object PSObject -Property @{ Estado = $st; Tarea = $desc; Detalle = $msg }))
 }
 
-function Wait-Enter { Write-Host ''; Read-Host '  Presiona ENTER para continuar' | Out-Null }
+function Wait-Enter { if ($global:GuiInline) { Wait-GuiVolver; return }; Write-Host ''; Read-Host '  Presiona ENTER para continuar' | Out-Null }
 
 function Show-Table { $input | Format-Table -AutoSize -Wrap | Out-String -Width 220 | Write-Host }
 
@@ -592,6 +666,7 @@ function Step([string]$desc, [scriptblock]$action) {
             Add-Result 'OK' $desc ''
         }
     } catch {
+        if (Test-Cancel) { Write-Log ('[CANCELADO] ' + $desc); return }
         $global:Errors++
         Write-Host ('     ERROR: ' + $_.Exception.Message) -ForegroundColor Red
         Write-Log ('[ERROR] ' + $desc + ' : ' + $_.Exception.Message)
@@ -600,6 +675,21 @@ function Step([string]$desc, [scriptblock]$action) {
 }
 
 # Ejecuta un programa mostrando su salida en pantalla (DISM, SFC, CHKDSK...)
+# Pasa al registro las ultimas lineas de la salida de un programa y borra sus archivos temporales
+function Add-LiveOutput([string[]]$archivos) {
+    $enc = [Text.Encoding]::Default
+    try { $enc = [Console]::OutputEncoding } catch {}
+    foreach ($f in $archivos) {
+        if (-not (Test-Path -LiteralPath $f)) { continue }
+        try {
+            $lineas = @([IO.File]::ReadAllText($f, $enc) -split "`r?`n|`r" | Where-Object { $_.Trim() })
+            foreach ($l in @($lineas | Select-Object -Last 60)) { Write-Host ('     ' + $l.TrimEnd()) }
+        } catch {}
+        Remove-Item -LiteralPath $f -Force -ErrorAction SilentlyContinue
+    }
+}
+
+# Ejecuta un programa mostrando su salida (DISM, SFC, CHKDSK...)
 function Invoke-Live([string]$desc, [string]$exe, [string]$arguments) {
     $global:LastLive = $null
     if (Test-Cancel) { $global:LastLive = -1; Write-Log ('[CANCELADO] ' + $desc); return }
@@ -610,12 +700,21 @@ function Invoke-Live([string]$desc, [string]$exe, [string]$arguments) {
     }
     Write-Host ('  -> ' + $desc) -ForegroundColor White
     Write-Log ('[EJECUTANDO] ' + $exe + ' ' + $arguments)
+    $archivos = $null
     try {
-        $p = Start-Process -FilePath $exe -ArgumentList $arguments -NoNewWindow -PassThru
+        if ($global:GuiInline) {
+            # En la ventana el programa no tiene consola visible: su salida se guarda y pasa al registro al terminar
+            $base = Join-Path $env:TEMP ('mgtk_' + [guid]::NewGuid().ToString('N'))
+            $archivos = @(($base + '.out'), ($base + '.err'))
+            $p = Start-Process -FilePath $exe -ArgumentList $arguments -NoNewWindow -PassThru -RedirectStandardOutput $archivos[0] -RedirectStandardError $archivos[1]
+        } else {
+            $p = Start-Process -FilePath $exe -ArgumentList $arguments -NoNewWindow -PassThru
+        }
         $null = $p.Handle   # sin esto ExitCode puede quedar vacio al no usar -Wait
-        while (-not $p.HasExited) { Update-Gui; Start-Sleep -Milliseconds 200 }   # la ventana de progreso sigue respondiendo
+        while (-not $p.HasExited) { Update-Gui; Start-Sleep -Milliseconds 200 }   # la ventana sigue respondiendo
         $p.WaitForExit()
         $global:LastLive = $p.ExitCode
+        if ($archivos) { Add-LiveOutput $archivos }
         if (Test-Cancel) { Write-Host '     Cancelado con Ctrl+C.' -ForegroundColor Yellow; Write-Log ('[CANCELADO] ' + $desc) }
         elseif ($p.ExitCode -eq 0) { Write-Log ('[OK] ' + $desc); Add-Result 'OK' $desc '' }
         else {
@@ -5914,6 +6013,13 @@ function Register-ResumeTask([string]$taskName, [string]$arg, [string]$desc) {
 
 # Cuenta regresiva que se puede cancelar con la tecla C
 function Wait-CancelKey([int]$sec, [string]$what) {
+    if ($global:GuiInline) {
+        # En la ventana no hay teclado de consola: el boton Cancelar activa el Ctrl+C
+        Write-Host ('  ' + $what + ' en ' + $sec + ' s. Pulsa Cancelar para detenerlo.') -ForegroundColor Yellow
+        $fin = (Get-Date).AddSeconds($sec)
+        while ((Get-Date) -lt $fin -and -not (Test-Cancel)) { Update-Gui; Start-Sleep -Milliseconds 100 }
+        return (Test-Cancel)
+    }
     for ($i = $sec; $i -gt 0; $i--) {
         Write-Host ("`r  " + $what + ' en ' + $i + ' s...   (C = cancelar)      ') -NoNewline -ForegroundColor Yellow
         $end = (Get-Date).AddSeconds(1)
@@ -6181,14 +6287,14 @@ function Invoke-Task([string]$name, [scriptblock]$body, [switch]$Simple, [switch
     if ($global:DryRun) { Write-Host '  (MODO SIMULACION: no se cambia nada)' -ForegroundColor Black -BackgroundColor Yellow }
     if ($global:CtrlCOk) { Write-Host '  (Ctrl+C = cancelar esta tarea y volver al menu)' -ForegroundColor DarkGray }
     Write-Log ('##### INICIO: ' + $name + ' #####')
-    if ($Window) { Open-ProgressWindow $name }
+    if ($Window -or $global:GuiInline) { Open-ProgressWindow $name }
     $free0 = Get-FreeBytes
     $t0 = Get-Date
     $sc0 = $global:LastScore
     & $body
     $dur = (Get-Date) - $t0
     $cancel = Test-Cancel
-    if ($Window) {
+    if ($Window -or $global:GuiInline) {
         $fin = 'Listo.'
         if ($cancel) { $fin = 'Cancelado: los pasos que faltaban no se hicieron.' }
         elseif ($null -ne $global:LastScore -and $global:LastScore -ne $sc0) { $fin = 'Listo. Puntuacion de Windows: ' + $global:LastScore + ' / 100.' }
@@ -9098,8 +9204,8 @@ function Open-Manual {
 # =====================================================================
 #   INTERFAZ GRAFICA (se abre con doble clic; --consola abre el menu de texto)
 #   Usa la misma lista de opciones que el menu de consola. Cada opcion
-#   se ejecuta en su propia ventana de consola con --opcion N, asi que
-#   la logica de cada herramienta no se duplica.
+#   se ejecuta dentro de esta misma ventana (Invoke-Opcion), asi que
+#   la logica de cada herramienta no se duplica ni se abre otra consola.
 # =====================================================================
 function ConvertTo-GuiTitulo([string]$s) {
     # Palabras del menu de consola (escrito sin acentos) que en la ventana se muestran con acento
@@ -9174,16 +9280,24 @@ function Get-OpcionesGui {
     return $lista.ToArray()
 }
 
+# Ejecuta una opcion dentro de esta ventana (no abre ninguna consola). Solo corre una a la vez.
 function Start-OpcionGui {
     param([int]$N, [bool]$Simular = $false)
-    $argumentos = '--opcion ' + $N
-    if ($Simular) { $argumentos = '--dry-run ' + $argumentos }
-    Start-Process -FilePath 'cmd.exe' -ArgumentList ('/c ""' + $env:OPT_SELF + '" ' + $argumentos + '"')
-    if ($script:GuiEstado) {
-        $o = @($script:GuiOpciones | Where-Object { $_.N -eq $N })[0]
-        $t = 'Opci~on ' + $N; if ($o) { $t += ', ' + $o.T }
-        if ($Simular) { $t += ', en simulaci~on (no cambia nada)' }
-        $script:GuiEstado.Text = Get-GuiTexto ($t + ': abierta en otra ventana. Esta sigue disponible.')
+    if ($script:GuiOcupado) { return }
+    $script:GuiOcupado = $true
+    $script:GuiPaginaPrevia = $script:GuiPaginaActual
+    $modoPrevio = $global:DryRun
+    try {
+        if ($Simular) { $global:DryRun = $true }
+        Invoke-Opcion ([string]$N)
+    } catch {
+        Write-Log ('[ERROR] ' + $_.Exception.Message)
+    } finally {
+        $global:DryRun = $modoPrevio
+        $global:Gui = $null
+        $script:GuiOcupado = $false
+        Show-GuiPagina $script:GuiPaginaPrevia
+        if ($script:GuiSalirYa) { try { $script:GuiForm.Close() } catch {} }
     }
 }
 
@@ -9233,6 +9347,7 @@ function Draw-GuiNav($lb, $e) {
 }
 
 function Update-ListaGui {
+    if ($script:GuiOcupado) { return }
     $q = ConvertTo-GuiClave $script:GuiBuscar.Text.Trim()
     $script:GuiBusqueda = [bool]$q
     $nav = $script:GuiNavItems[[math]::Max(0, $script:GuiNav.SelectedIndex)]
@@ -9252,8 +9367,7 @@ function Update-ListaGui {
     }
     $script:GuiVista = $vista
     $verLista = ($q -or $nav.Seccion)
-    $script:GuiPagInicio.Visible = -not $verLista
-    $script:GuiPagLista.Visible = $verLista
+    Show-GuiPagina $(if ($verLista) { 'Lista' } else { 'Inicio' })
     $lb = $script:GuiLista
     $lb.BeginUpdate(); $lb.Items.Clear()
     foreach ($o in $vista) { [void]$lb.Items.Add($o.T) }
@@ -9270,11 +9384,11 @@ function Update-DetalleGui {
     if ($hay) {
         $o = $script:GuiVista[$i]
         $script:GuiDetTitulo.Text = Get-GuiTexto ('Opci~on ' + $o.N + ': ' + $o.T)
-        $d = $o.D; if (-not $d) { $d = 'Se abre en su propia ventana; si necesita algo, te lo pregunta ah~i.' }
+        $d = $o.D; if (-not $d) { $d = 'Se ejecuta aqu~i; si necesita algo, te lo pregunta en una ventana.' }
         $script:GuiDetDesc.Text = Get-GuiTexto $d
     } else {
         $script:GuiDetTitulo.Text = Get-GuiTexto 'Elige una herramienta de la lista'
-        $script:GuiDetDesc.Text = Get-GuiTexto 'Ejecutar la abre en su propia ventana. "Probar sin cambiar nada" muestra lo que har~ia, sin aplicarlo.'
+        $script:GuiDetDesc.Text = Get-GuiTexto 'Ejecutar la hace aqu~i mismo. "Probar sin cambiar nada" muestra lo que har~ia, sin aplicarlo.'
     }
 }
 
@@ -9333,27 +9447,30 @@ function New-GuiTarjeta([string]$titulo, [string]$valor, [string]$nota, $colorVa
 }
 
 # Bloque de accion: toda la superficie abre la opcion. El principal va relleno de color; los otros, con borde.
-function New-GuiAccion([int]$n, [string]$titulo, [string]$texto, [bool]$principal) {
+# Bloque de accion: toda la superficie abre la opcion (o el modo guiado). El principal va relleno de color; los otros, con borde.
+function New-GuiAccion([int]$n, [string]$titulo, [string]$texto, [bool]$principal, [string]$accion = 'opcion') {
     $C = $global:GuiCol; $F = $global:GuiF
-    $p = New-Object Windows.Forms.Panel; $p.Padding = New-Object Windows.Forms.Padding(1); $p.Cursor = [Windows.Forms.Cursors]::Hand; $p.Tag = $n
-    $in = New-Object Windows.Forms.Panel; $in.Dock = 'Fill'; $in.Tag = $n; $in.Cursor = [Windows.Forms.Cursors]::Hand
+    $tag = [object]$n; if ($accion -eq 'guia') { $tag = 'guia' }
+    $p = New-Object Windows.Forms.Panel; $p.Padding = New-Object Windows.Forms.Padding(1); $p.Cursor = [Windows.Forms.Cursors]::Hand; $p.Tag = $tag
+    $in = New-Object Windows.Forms.Panel; $in.Dock = 'Fill'; $in.Tag = $tag; $in.Cursor = [Windows.Forms.Cursors]::Hand
     if ($principal) { $p.BackColor = $C.Acento; $in.BackColor = $C.Acento; $ct = $C.AcentoTexto; $cs = $C.AcentoTexto }
     else { $p.BackColor = $C.Borde; $in.BackColor = $C.Panel; $ct = $C.Texto; $cs = $C.Secund }
     $t = New-GuiLabel $titulo $F.Accion $ct; $t.Location = New-Object Drawing.Point((Px 18), (Px 14))
     $d = New-GuiLabel $texto $F.Normal $cs; $d.AutoSize = $false; $d.Location = New-Object Drawing.Point((Px 18), (Px 44))
-    $d.Size = New-Object Drawing.Size((Px 300), (Px 44))
-    $o = New-GuiLabel ('Opci~on ' + $n) $F.Chico $cs; $o.Location = New-Object Drawing.Point((Px 18), (Px 90))
+    $d.Size = New-Object Drawing.Size((Px 300), (Px 56))
+    $etiqueta = 'Opci~on ' + $n; if ($accion -eq 'guia') { $etiqueta = 'Problemas comunes' }
+    $o = New-GuiLabel $etiqueta $F.Chico $cs; $o.Location = New-Object Drawing.Point((Px 18), (Px 104))
     $in.Controls.AddRange(@($t, $d, $o)); $p.Controls.Add($in)
     foreach ($x in @($p, $in, $t, $d, $o)) {
-        $x.Tag = $n; $x.Cursor = [Windows.Forms.Cursors]::Hand
-        $x.Add_Click({ param($s, $e) Start-OpcionGui -N ([int]$s.Tag) })
+        $x.Tag = $tag; $x.Cursor = [Windows.Forms.Cursors]::Hand
+        $x.Add_Click({ param($s, $e) if ([string]$s.Tag -eq 'guia') { Abrir-GuiGuia } else { Start-OpcionGui -N ([int]$s.Tag) } })
         if (-not $principal) {
             $x.Add_MouseEnter({ param($s, $e) $b = $s; while ($b.Parent -and $b.Parent.Tag -eq $b.Tag) { $b = $b.Parent }; $b.BackColor = $global:GuiCol.Acento })
             $x.Add_MouseLeave({ param($s, $e) $b = $s; while ($b.Parent -and $b.Parent.Tag -eq $b.Tag) { $b = $b.Parent }
                 if (-not $b.ClientRectangle.Contains($b.PointToClient([Windows.Forms.Cursor]::Position))) { $b.BackColor = $global:GuiCol.Borde } })
         }
     }
-    $p.Height = Px 120
+    $p.Height = Px 132
     return $p
 }
 
@@ -9368,18 +9485,220 @@ function Set-GuiInicioLayout {
     $y += $L.Tarjetas[0].Height + (Px 30)
     $L.Titulo2.Location = New-Object Drawing.Point(0, $y); $y += Px 38
     $L.Acciones[0].SetBounds(0, $y, $w, $L.Acciones[0].Height); $y += $L.Acciones[0].Height + $gap
-    $aw = [int](($w - $gap) / 2)
+    $aw = [int](($w - 2 * $gap) / 3)
     $L.Acciones[1].SetBounds(0, $y, $aw, $L.Acciones[1].Height)
-    $L.Acciones[2].SetBounds(($aw + $gap), $y, ($w - $aw - $gap), $L.Acciones[2].Height)
+    $L.Acciones[2].SetBounds(($aw + $gap), $y, $aw, $L.Acciones[2].Height)
+    $L.Acciones[3].SetBounds((2 * ($aw + $gap)), $y, ($w - 2 * ($aw + $gap)), $L.Acciones[3].Height)
     $y += $L.Acciones[1].Height + (Px 26)
     $L.Ayuda.SetBounds(0, $y, $w, (Px 44))
     foreach ($a in $L.Acciones) { $a.Controls[0].Controls[1].Width = [math]::Max((Px 120), $a.Width - (Px 38)) }
+}
+
+# ---------- Paginas de la ventana: solo una visible a la vez ----------
+function Show-GuiPagina([string]$nombre) {
+    if ($nombre -ne 'Actividad') { $script:GuiPaginaActual = $nombre }
+    foreach ($k in @($script:GuiPaginas.Keys)) { $script:GuiPaginas[$k].Visible = ($k -eq $nombre) }
+}
+
+# Pagina de actividad: progreso, registro y botones de la tarea que se ejecuta dentro de la ventana
+function New-GuiActividad {
+    $C = $global:GuiCol; $F = $global:GuiF
+    $ancho = (Px 1120) - (Px 250) - (Px 64)
+    $p = New-Object Windows.Forms.Panel; $p.Dock = 'Fill'; $p.BackColor = $C.Fondo; $p.Visible = $false
+
+    $cab = New-Object Windows.Forms.Panel; $cab.Dock = 'Top'; $cab.Height = (Px 112); $cab.BackColor = $C.Fondo
+    $tit = New-GuiLabel '' $F.Seccion $C.Texto; $tit.AutoSize = $false
+    $tit.Location = New-Object Drawing.Point(0, 0); $tit.Size = New-Object Drawing.Size(($ancho - (Px 140)), (Px 34)); $tit.Anchor = 'Top, Left, Right'
+    $pct = New-GuiLabel '0%' $F.Grande $C.Acento; $pct.AutoSize = $false; $pct.TextAlign = 'MiddleRight'
+    $pct.Size = New-Object Drawing.Size((Px 120), (Px 40)); $pct.Location = New-Object Drawing.Point(($ancho - (Px 120)), 0); $pct.Anchor = 'Top, Right'
+    $paso = New-GuiLabel 'Preparando...' $F.Normal $C.Secund; $paso.AutoSize = $false
+    $paso.Location = New-Object Drawing.Point(0, (Px 44)); $paso.Size = New-Object Drawing.Size($ancho, (Px 24)); $paso.Anchor = 'Top, Left, Right'
+    $track = New-Object Windows.Forms.Panel; $track.BackColor = $C.Celda
+    $track.Location = New-Object Drawing.Point(0, (Px 80)); $track.Size = New-Object Drawing.Size($ancho, (Px 6)); $track.Anchor = 'Top, Left, Right'
+    $fill = New-Object Windows.Forms.Panel; $fill.BackColor = $C.Acento; $fill.Dock = 'Left'; $fill.Width = 0
+    $track.Controls.Add($fill)
+    $track.Add_Resize({ if ($global:Gui) { $global:Gui.Fill.Width = [int]($global:Gui.Track.Width * $global:Gui.P / 100) } })
+    $cab.Controls.AddRange(@($tit, $pct, $paso, $track))
+
+    # Registro: un punto de color por linea (verde bien, ambar aviso, rojo error, azul pregunta)
+    $marco = New-Object Windows.Forms.Panel; $marco.Dock = 'Fill'; $marco.BackColor = $C.Borde; $marco.Padding = New-Object Windows.Forms.Padding(1)
+    $log = New-Object Windows.Forms.ListBox; $log.Dock = 'Fill'; $log.BorderStyle = 'None'; $log.IntegralHeight = $false
+    $log.DrawMode = 'OwnerDrawFixed'; $log.ItemHeight = (Px 24); $log.BackColor = $C.Panel; $log.ForeColor = $C.Texto; $log.Font = $F.Chico
+    $log.Add_DrawItem({ param($s, $e) Draw-GuiLogItem $s $e })
+    $marco.Controls.Add($log)
+
+    # Pie: Volver / Cancelar, Abrir informe y Ver registro
+    $pie = New-Object Windows.Forms.FlowLayoutPanel; $pie.FlowDirection = 'RightToLeft'; $pie.WrapContents = $false
+    $pie.Dock = 'Bottom'; $pie.Height = (Px 60); $pie.BackColor = $C.Fondo; $pie.Padding = New-Object Windows.Forms.Padding(0, (Px 12), 0, 0)
+    $bBtn = New-GuiBoton 'Cancelar'
+    $bInf = New-GuiBoton 'Abrir informe'; $bInf.Visible = $false
+    $bReg = New-GuiBoton 'Ver registro' $false -Enlace
+    $bReg.BackColor = $C.Fondo; $bReg.FlatAppearance.MouseOverBackColor = $C.Celda
+    foreach ($x in @($bBtn, $bInf, $bReg)) { $x.Margin = New-Object Windows.Forms.Padding((Px 8), 0, 0, 0); $pie.Controls.Add($x) }
+    $bBtn.Add_Click({
+        if ($global:Gui -and $global:Gui.Done) { $script:GuiVolver = $true; return }
+        if ($global:CtrlCOk) { [MGCtrlC]::Hit = $true }
+        if ($global:Gui) { $global:Gui.Button.Text = 'Cancelando...'; $global:Gui.Button.Enabled = $false }
+    })
+    $bInf.Add_Click({ if ($global:LastReportPath) { try { Start-Process $global:LastReportPath } catch {} } })
+    $bReg.Add_Click({ try { Start-Process notepad.exe -ArgumentList ('"' + $global:LogFile + '"') } catch {} })
+
+    $p.Controls.AddRange(@($marco, $pie, $cab))
+    $script:GuiAct = @{ Titulo = $tit; Pct = $pct; Step = $paso; Track = $track; Fill = $fill; Log = $log; Button = $bBtn; Informe = $bInf }
+    return $p
+}
+
+# ---------- Modo guiado: eliges un problema y la ventana te lleva paso a paso, explicando cada paso ----------
+# Cada paso es una opcion del menu. El orden es el recomendado.
+function Get-GuiGuias {
+    return @(
+        @{ T = 'Mi PC va lenta';                        X = 'Revisa el equipo, quita lo que lo frena y acelera lo que le sirve.';                 Pasos = @(4, 92, 16) },
+        @{ T = 'Me queda poco espacio en el disco';     X = 'Borra temporales, cach~e de navegadores y papelera, y muestra qu~e ocupa el disco.';  Pasos = @(5, 6, 7, 11) },
+        @{ T = 'Creo que tengo un virus';               X = 'Busca virus y programas escondidos, y te muestra lo que encuentra.';                Pasos = @(40, 93, 49) },
+        @{ T = 'No hay internet o va muy lento';        X = 'Prueba la conexi~on y repara la red, un paso a la vez.';                             Pasos = @(30, 67, 34) },
+        @{ T = 'Windows o programas fallan';            X = 'Repara los archivos de Windows y busca actualizaciones pendientes.';                 Pasos = @(64, 24, 25) },
+        @{ T = 'Solo quiero revisar, sin cambiar nada'; X = 'Diagn~ostico completo, ficha del equipo y salud del disco. No modifica nada.';      Pasos = @(4, 50, 51) }
+    )
+}
+
+# Tarjeta de un problema del modo guiado (toda la superficie abre la guia)
+function New-GuiCarta([int]$i, [string]$titulo, [string]$texto, [string]$pie) {
+    $C = $global:GuiCol; $F = $global:GuiF
+    $p = New-Object Windows.Forms.Panel; $p.BackColor = $C.Borde; $p.Padding = New-Object Windows.Forms.Padding(1); $p.Height = (Px 112)
+    $in = New-Object Windows.Forms.Panel; $in.Dock = 'Fill'; $in.BackColor = $C.Panel
+    $t = New-GuiLabel $titulo $F.Accion $C.Texto; $t.Location = New-Object Drawing.Point((Px 18), (Px 12))
+    $d = New-GuiLabel $texto $F.Normal $C.Secund; $d.AutoSize = $false; $d.Location = New-Object Drawing.Point((Px 18), (Px 40)); $d.Size = New-Object Drawing.Size((Px 420), (Px 40))
+    $nota = New-GuiLabel $pie $F.Chico $C.Secund; $nota.Location = New-Object Drawing.Point((Px 18), (Px 84))
+    $in.Controls.AddRange(@($t, $d, $nota)); $p.Controls.Add($in)
+    foreach ($x in @($p, $in, $t, $d, $nota)) {
+        $x.Tag = $i; $x.Cursor = [Windows.Forms.Cursors]::Hand
+        $x.Add_Click({ param($s, $e) Start-GuiGuia ([int]$s.Tag) })
+        $x.Add_MouseEnter({ param($s, $e) $b = $s; while ($b.Parent -and $b.Parent.Tag -eq $b.Tag) { $b = $b.Parent }; $b.BackColor = $global:GuiCol.Acento })
+        $x.Add_MouseLeave({ param($s, $e) $b = $s; while ($b.Parent -and $b.Parent.Tag -eq $b.Tag) { $b = $b.Parent }
+            if (-not $b.ClientRectangle.Contains($b.PointToClient([Windows.Forms.Cursor]::Position))) { $b.BackColor = $global:GuiCol.Borde } })
+    }
+    return $p
+}
+
+# Abre el modo guiado en la lista de problemas
+function Abrir-GuiGuia {
+    if ($script:GuiOcupado) { return }
+    $script:GuiGuia = $null
+    Show-GuiGuia
+}
+
+# Empieza la guia de un problema: los pasos son las opciones del menu que coinciden con el numero
+function Start-GuiGuia([int]$i) {
+    if ($script:GuiOcupado) { return }
+    $g = @(Get-GuiGuias)[$i]
+    $pasos = New-Object System.Collections.ArrayList
+    foreach ($n in $g.Pasos) { $o = @($script:GuiOpciones | Where-Object { $_.N -eq $n })[0]; if ($o) { [void]$pasos.Add($o) } }
+    $script:GuiGuia = @{ T = $g.T; Pasos = $pasos.ToArray(); I = 0; Hechos = 0 }
+    Show-GuiGuia
+}
+
+# Ejecuta (o prueba sin cambiar nada) el paso actual de la guia
+function Invoke-GuiGuiaPaso([bool]$Simular) {
+    $G = $script:GuiGuia
+    if (-not $G -or $script:GuiOcupado -or $G.I -ge @($G.Pasos).Count) { return }
+    $o = $G.Pasos[$G.I]
+    Start-OpcionGui -N ([int]$o.N) -Simular $Simular
+    if (-not $Simular) {
+        $cancelado = Test-Cancel
+        Reset-Cancel
+        if (-not $cancelado) { $G.Hechos++ }
+        $G.I++
+    }
+    Show-GuiGuia
+}
+
+function Invoke-GuiGuiaSaltar {
+    $G = $script:GuiGuia
+    if (-not $G -or $script:GuiOcupado) { return }
+    $G.I++
+    Show-GuiGuia
+}
+
+# Pagina del modo guiado: lista de problemas, un paso o el resultado final
+function Show-GuiGuia {
+    Show-GuiPagina 'Guia'
+    $pg = $script:GuiPaginas['Guia']
+    $pg.SuspendLayout(); $pg.Controls.Clear()
+    $C = $global:GuiCol; $F = $global:GuiF
+    $ancho = [math]::Max((Px 480), $pg.ClientSize.Width - (Px 64))
+    $gap = Px 14
+    $G = $script:GuiGuia
+    $ctl = New-Object System.Collections.ArrayList
+
+    if (-not $G) {
+        $t = New-GuiLabel 'Modo guiado' $F.Titulo $C.Texto; $t.Location = New-Object Drawing.Point(0, 0)
+        $s = New-GuiLabel 'Elige lo que te est~a pasando. Te explico cada paso antes de hacerlo, y puedes probarlo sin cambiar nada.' $F.Normal $C.Secund
+        $s.Location = New-Object Drawing.Point(0, (Px 44)); $s.MaximumSize = New-Object Drawing.Size($ancho, 0)
+        [void]$ctl.Add($t); [void]$ctl.Add($s)
+        $guias = @(Get-GuiGuias)
+        $colW = [int](($ancho - $gap) / 2)
+        for ($i = 0; $i -lt $guias.Count; $i++) {
+            $n = @($guias[$i].Pasos).Count
+            $carta = New-GuiCarta $i $guias[$i].T $guias[$i].X ([string]$n + ' pasos')
+            $carta.SetBounds(([int]($i % 2) * ($colW + $gap)), (Px 110) + [int][math]::Floor($i / 2) * (Px 126), $colW, $carta.Height)
+            $carta.Controls[0].Controls[1].Width = $colW - (Px 36)
+            [void]$ctl.Add($carta)
+        }
+        $fin = (Px 110) + 3 * (Px 126)
+        $volver = New-GuiBoton 'Volver al inicio' $false -Enlace
+        $volver.Location = New-Object Drawing.Point(0, $fin); $volver.AutoSize = $true
+        $volver.Add_Click({ Show-GuiPagina 'Inicio' })
+        [void]$ctl.Add($volver)
+    }
+    elseif ($G.I -ge @($G.Pasos).Count) {
+        $n = @($G.Pasos).Count
+        $t = New-GuiLabel 'Gu~ia terminada' $F.Titulo $C.Texto; $t.Location = New-Object Drawing.Point(0, 0)
+        $txt = 'Hiciste ' + $G.Hechos + ' de ' + $n + ' pasos de este problema: ' + $G.T + '.'
+        if ($G.Hechos -lt $n) { $txt += ' Los que saltaste o cancelaste se pueden hacer despu~es, desde el men~u.' }
+        $s = New-GuiLabel $txt $F.Normal $C.Secund; $s.Location = New-Object Drawing.Point(0, (Px 44)); Set-GuiTextoAlto $s (Get-GuiTexto $txt) $ancho
+        $otro = New-GuiBoton 'Otro problema' $false
+        $otro.Add_Click({ $script:GuiGuia = $null; Show-GuiGuia })
+        $inicio = New-GuiBoton 'Volver al inicio' $true
+        $inicio.Add_Click({ $script:GuiGuia = $null; Show-GuiPagina 'Inicio' })
+        $botones = New-Object Windows.Forms.FlowLayoutPanel; $botones.FlowDirection = 'LeftToRight'; $botones.WrapContents = $false; $botones.AutoSize = $true
+        $botones.Location = New-Object Drawing.Point(0, ($s.Top + $s.Height + (Px 24)))
+        $botones.Controls.Add($inicio); $botones.Controls.Add($otro)
+        [void]$ctl.Add($t); [void]$ctl.Add($s); [void]$ctl.Add($botones)
+    }
+    else {
+        $n = @($G.Pasos).Count
+        $o = $G.Pasos[$G.I]
+        $cab = New-GuiLabel ('Paso ' + ($G.I + 1) + ' de ' + $n + '  |  ' + $G.T) $F.Chico $C.Acento; $cab.Location = New-Object Drawing.Point(0, 0)
+        $titulo = New-GuiLabel ([string]$o.T) $F.Titulo $C.Texto; $titulo.Location = New-Object Drawing.Point(0, (Px 26))
+        $desc = [string]$o.D
+        if (-not $desc) { $desc = 'Esta opci~on no tiene descripci~on en el manual. Pru~ebala primero sin cambiar nada para ver qu~e har~ia.' }
+        $d = New-GuiLabel $desc $F.Normal $C.Secund; $d.AutoSize = $false; $d.Location = New-Object Drawing.Point(0, (Px 76)); $d.Size = New-Object Drawing.Size([math]::Min($ancho, (Px 720)), (Px 66))
+        $nota = New-GuiLabel 'Consejo: pru~ebalo primero sin cambiar nada. Si no te convence, s~altalo.' $F.Chico $C.Secund
+        $nota.Location = New-Object Drawing.Point(0, ($d.Top + $d.Height + (Px 14)))
+        $eje = New-GuiBoton 'Ejecutar este paso' $true
+        $eje.Add_Click({ Invoke-GuiGuiaPaso $false })
+        $sim = New-GuiBoton 'Probar sin cambiar nada'
+        $sim.Add_Click({ Invoke-GuiGuiaPaso $true })
+        $sal = New-GuiBoton 'Saltar este paso'
+        $sal.Add_Click({ Invoke-GuiGuiaSaltar })
+        $botones = New-Object Windows.Forms.FlowLayoutPanel; $botones.FlowDirection = 'LeftToRight'; $botones.WrapContents = $false; $botones.AutoSize = $true
+        $botones.Location = New-Object Drawing.Point(0, ($nota.Top + $nota.Height + (Px 22)))
+        foreach ($x in @($eje, $sim, $sal)) { $x.Margin = New-Object Windows.Forms.Padding(0, 0, (Px 10), 0); $botones.Controls.Add($x) }
+        $dej = New-GuiBoton 'Dejar la gu~ia' $false -Enlace
+        $dej.Location = New-Object Drawing.Point(0, ($botones.Top + (Px 58)))
+        $dej.Add_Click({ $script:GuiGuia = $null; Show-GuiGuia })
+        [void]$ctl.Add($cab); [void]$ctl.Add($titulo); [void]$ctl.Add($d); [void]$ctl.Add($nota); [void]$ctl.Add($botones); [void]$ctl.Add($dej)
+    }
+    $pg.Controls.AddRange([Windows.Forms.Control[]]$ctl.ToArray())
+    $pg.ResumeLayout()
 }
 
 function Show-GuiMenu {
     Initialize-GuiBase
     $C = $global:GuiCol; $F = $global:GuiF
     $global:GuiSalida = $null
+    $script:GuiOcupado = $false; $script:GuiVolver = $false; $script:GuiSalirYa = $false
+    $script:GuiGuia = $null; $script:GuiPaginaActual = 'Inicio'; $script:GuiPaginaPrevia = 'Inicio'
     $script:GuiOpciones = @(Get-OpcionesGui)
     $script:GuiVista = New-Object System.Collections.ArrayList
     $script:GuiHover = -1; $script:GuiNavHover = -1; $script:GuiBusqueda = $false
@@ -9428,9 +9747,9 @@ function Show-GuiMenu {
     $izq.Controls.AddRange(@($nav, $cajaBus))
     $bordeIzq = New-Object Windows.Forms.Panel; $bordeIzq.Dock = 'Left'; $bordeIzq.Width = 1; $bordeIzq.BackColor = $C.Borde
 
-    # ----- Pie: lo ultimo que se abrio y accesos -----
+    # ----- Pie: accesos -----
     $pie = New-Object Windows.Forms.Panel; $pie.Dock = 'Bottom'; $pie.Height = (Px 50); $pie.BackColor = $C.Panel
-    $estado = New-GuiLabel 'Cada herramienta se abre en su propia ventana; esta queda abierta para elegir otra.' $F.Chico $C.Secund
+    $estado = New-GuiLabel 'Todo se hace dentro de esta ventana. El men~u de consola sigue disponible.' $F.Chico $C.Secund
     $estado.AutoSize = $false; $estado.Dock = 'Fill'; $estado.TextAlign = 'MiddleLeft'; $estado.AutoEllipsis = $true
     $estado.Padding = New-Object Windows.Forms.Padding((Px 20), 0, 0, 0)
     $accesos = New-Object Windows.Forms.FlowLayoutPanel; $accesos.Dock = 'Right'; $accesos.AutoSize = $true; $accesos.WrapContents = $false
@@ -9442,12 +9761,14 @@ function Show-GuiMenu {
     $pie.Controls.AddRange(@($estado, $accesos))
     $bordePie = New-Object Windows.Forms.Panel; $bordePie.Dock = 'Bottom'; $bordePie.Height = 1; $bordePie.BackColor = $C.Borde
 
-    # ----- Contenido -----
+    # ----- Contenido: una pagina visible a la vez -----
     $cont = New-Object Windows.Forms.Panel; $cont.Dock = 'Fill'; $cont.BackColor = $C.Fondo
     $cont.Padding = New-Object Windows.Forms.Padding((Px 32), (Px 24), (Px 32), (Px 22))
 
     # Pagina de inicio
     $pagIni = New-Object Windows.Forms.Panel; $pagIni.Dock = 'Fill'; $pagIni.BackColor = $C.Fondo; $pagIni.AutoScroll = $true
+    $pagIni.HorizontalScroll.Enabled = $false
+    $pagIni.HorizontalScroll.Visible = $false
     $colNota = $C.Texto; if ($est.NotaCol) { $colNota = $C[$est.NotaCol] }
     $colRam = $C.Texto; if ($est.RamAlta) { $colRam = $C.Aviso }
     $L = @{
@@ -9458,7 +9779,8 @@ function Show-GuiMenu {
         Titulo2  = (New-GuiLabel 'Por d~onde empezar' $F.Seccion $C.Texto)
         Acciones = @((New-GuiAccion 1 'Dejar al 100%' 'Revisa el equipo, arregla todo lo que se puede arreglar y reinicia solo si hace falta, hasta terminar. Al final abre el informe.' $true),
                      (New-GuiAccion 4 'Solo revisar' 'Diagn~ostico completo sin cambiar nada: puntuaci~on, ficha t~ecnica, seguridad e historial en un informe.' $false),
-                     (New-GuiAccion 92 'Acelerar inteligente' 'Detecta qu~e frena a este equipo y aplica solo los ajustes que le sirven. Todo se puede deshacer.' $false))
+                     (New-GuiAccion 92 'Acelerar inteligente' 'Detecta qu~e frena a este equipo y aplica solo los ajustes que le sirven. Todo se puede deshacer.' $false),
+                     (New-GuiAccion 0 'Modo guiado' 'Elige tu problema: te gu~ia paso a paso y explica cada paso antes de hacerlo.' $false 'guia'))
         Ayuda    = (New-GuiLabel ('Las ' + $script:GuiOpciones.Count + ' herramientas est~an en las secciones de la izquierda. En el buscador puedes escribir lo que necesitas (disco, virus, impresora) o el n~umero de una opci~on y pulsar Enter.') $F.Chico $C.Secund)
     }
     $L.Ayuda.AutoSize = $false
@@ -9489,13 +9811,19 @@ function Show-GuiMenu {
     $detIn.Controls.AddRange(@($dT, $dD, $acc))
     $det.Controls.Add($detIn)
     $pagLis.Controls.AddRange(@($marco, $sep, $det, $sSec, $tSec))
-    $cont.Controls.AddRange(@($pagIni, $pagLis))
+
+    # Pagina del modo guiado y pagina de actividad
+    $pagGuia = New-Object Windows.Forms.Panel; $pagGuia.Dock = 'Fill'; $pagGuia.BackColor = $C.Fondo; $pagGuia.AutoScroll = $true
+    $pagGuia.HorizontalScroll.Enabled = $false; $pagGuia.Padding = New-Object Windows.Forms.Padding(0); $pagGuia.Visible = $false
+    $pagAct = New-GuiActividad
+    $script:GuiPaginas = @{ Inicio = $pagIni; Lista = $pagLis; Guia = $pagGuia; Actividad = $pagAct }
+    $cont.Controls.AddRange(@($pagIni, $pagLis, $pagGuia, $pagAct))
 
     $form.Controls.AddRange(@($cont, $bordeIzq, $izq, $bordePie, $pie, $encab))
 
     $script:GuiForm = $form; $script:GuiNav = $nav; $script:GuiBuscar = $buscar; $script:GuiLista = $lista
     $script:GuiPagInicio = $pagIni; $script:GuiPagLista = $pagLis; $script:GuiTituloSec = $tSec; $script:GuiSubSec = $sSec
-    $script:GuiDetTitulo = $dT; $script:GuiDetDesc = $dD; $script:GuiEjecutar = $bEje; $script:GuiSimular = $bSim; $script:GuiEstado = $estado
+    $script:GuiDetTitulo = $dT; $script:GuiDetDesc = $dD; $script:GuiEjecutar = $bEje; $script:GuiSimular = $bSim
 
     # ----- Eventos -----
     $nav.Add_DrawItem({ param($s, $e) Draw-GuiNav $s $e })
@@ -9516,6 +9844,10 @@ function Show-GuiMenu {
         elseif ($e.KeyCode -eq 'Down' -and $script:GuiLista.Items.Count -gt 0) { $e.Handled = $true; $script:GuiLista.Focus(); if ($script:GuiLista.SelectedIndex -lt 0) { $script:GuiLista.SelectedIndex = 0 } }
     })
     $form.Add_KeyDown({ param($s, $e) if ($e.Control -and $e.KeyCode -eq 'F') { $script:GuiBuscar.Focus(); $script:GuiBuscar.SelectAll(); $e.Handled = $true } })
+    # Cerrar con la X mientras una tarea corre: se cancela el paso en curso y la ventana se cierra al terminar
+    $form.Add_FormClosing({ param($s, $e)
+        if ($script:GuiOcupado) { $e.Cancel = $true; if ($global:CtrlCOk) { [MGCtrlC]::Hit = $true }; $script:GuiSalirYa = $true }
+    })
     $bEje.Add_Click({ Invoke-SeleccionGui $false })
     $bSim.Add_Click({ Invoke-SeleccionGui $true })
     $bInf.Add_Click({
@@ -9523,7 +9855,7 @@ function Show-GuiMenu {
         else { [void][Windows.Forms.MessageBox]::Show((Get-GuiTexto 'Todav~ia no hay informes. Se crean al usar una herramienta de diagn~ostico, por ejemplo "Solo revisar".'), 'MG Toolkit') }
     })
     $bMan.Add_Click({ Open-Manual })
-    $bCon.Add_Click({ $global:GuiSalida = 'consola'; $script:GuiForm.Close() })
+    $bCon.Add_Click({ if ($script:GuiOcupado) { return }; $global:GuiSalida = 'consola'; $script:GuiForm.Close() })
     $pagIni.Add_Resize({ Set-GuiInicioLayout })
     $detIn.Add_Resize({ param($s, $e) $w = [math]::Max((Px 160), $s.ClientSize.Width - $s.Controls[2].Width - (Px 36)); $s.Controls[0].Width = $w; $s.Controls[1].Width = $w })
     $form.Add_Shown({ Set-GuiInicioLayout; try { [void][MGWin]::SendMessage($script:GuiBuscar.Handle, 0x1501, [IntPtr]1, (Get-GuiTexto 'Buscar o escribir un n~umero')) } catch {} })
@@ -9547,10 +9879,14 @@ function Show-GuiMenu {
         return
     }
 
-    # La consola vacia de fondo se esconde mientras la ventana esta abierta
+    # La consola vacia de fondo se esconde mientras la ventana esta abierta; las opciones corren dentro de la ventana
     $con = [IntPtr]::Zero; try { $con = [MGWin]::GetConsoleWindow(); if ($con -ne [IntPtr]::Zero) { [void][MGWin]::ShowWindow($con, 0) } } catch {}
+    $global:GuiInline = $true
     try { [void]$form.ShowDialog() }
-    finally { if ($con -ne [IntPtr]::Zero -and $global:GuiSalida -eq 'consola') { try { [void][MGWin]::ShowWindow($con, 5) } catch {} } }
+    finally {
+        $global:GuiInline = $false; $global:Gui = $null
+        if ($con -ne [IntPtr]::Zero -and $global:GuiSalida -eq 'consola') { try { [void][MGWin]::ShowWindow($con, 5) } catch {} }
+    }
 }
 
 # =====================================================================
@@ -9972,56 +10308,10 @@ function Get-MenuSecciones {
 }
 
 # =====================================================================
-#   MENU PRINCIPAL
+#   EJECUTAR UNA OPCION (la usan la consola y la interfaz grafica)
+#   Ejecuta en este mismo proceso: la interfaz grafica no abre otra consola.
 # =====================================================================
-if ($global:GuiMode) {
-    try { Show-GuiMenu | Out-Null }
-    catch {
-        $global:GuiSalida = 'consola'
-        Write-Log ('[AVISO] Sin interfaz grafica, se usa el menu de consola: ' + $_.Exception.Message)
-        try { [void][MGWin]::ShowWindow([MGWin]::GetConsoleWindow(), 5) } catch {}
-    }
-    if ($global:GuiSalida -ne 'consola') { exit 0 }
-}
-try { $global:Before = Get-Snapshot } catch {}
-
-# Despues de un reinicio de "Dejar al 100%": seguir solo antes de mostrar el menu
-if ($global:Fix100Resume) {
-    try { Invoke-Task 'Dejar al 100%' { Invoke-FixTo100 -Resume } -Window }
-    catch { Write-Host ('   Error al continuar: ' + $_.Exception.Message) -ForegroundColor Red; Write-Log ('[ERROR] Continuar al 100: ' + $_.Exception.Message); Wait-Enter }
-}
-
-# Despues de reiniciar por "Acelerar inteligente": mostrar el resultado antes del menu
-if ($global:SpeedResume) {
-    try { Invoke-Task 'Acelerar inteligente' { Invoke-SmartSpeed -Resume } -Window }
-    catch { Write-Host ('   Error al continuar: ' + $_.Exception.Message) -ForegroundColor Red; Write-Log ('[ERROR] Continuar acelerar: ' + $_.Exception.Message); Wait-Enter }
-}
-
-while ($true) {
-    $global:GoMain = $false
-    Reset-Cancel
-    Show-Header
-    $S = Get-MenuSecciones
-    Write-Host ''
-    $mWidth = 100
-    try { $mWidth = $Host.UI.RawUI.WindowSize.Width } catch {}
-    $mK = 1; if ($mWidth -ge 150) { $mK = 3 } elseif ($mWidth -ge 100) { $mK = 2 }
-    $mCols = Split-MenuColumns $S $mK
-    $mCw = 60; if ($mK -eq 3) { $mCw = 50 } elseif ($mK -eq 2) { $mCw = 50 }
-    $mRows = 0; foreach ($mC in $mCols) { if ($mC.Count -gt $mRows) { $mRows = $mC.Count } }
-    for ($mI = 0; $mI -lt $mRows; $mI++) {
-        for ($mJ = 0; $mJ -lt $mCols.Count; $mJ++) {
-            $mCell = $null; if ($mI -lt $mCols[$mJ].Count) { $mCell = $mCols[$mJ][$mI] }
-            $mW = $mCw; if ($mJ -eq $mCols.Count - 1 -and $mK -gt 1) { $mW = $mCw - 1 }
-            Write-Cell $mCell $mW
-        }
-        Write-Host ''
-    }
-    Write-Host ''
-    Write-Host '   No sabes por donde empezar? Escribe 1 (Dejar al 100%): arregla y revisa todo solo.' -ForegroundColor Gray
-    if ($global:CtrlCOk) { Write-Host '   Ctrl+C durante una tarea la cancela y vuelve aqui (no cierra el programa).' -ForegroundColor DarkGray }
-    if ($global:OpcionUnica) { $op = [string]$global:OpcionUnica } else { $op = (Read-Host '   Escribe el numero y presiona ENTER').Trim() }
-    if (Test-Cancel) { continue }
+function Invoke-Opcion([string]$op) {
     try {
         switch ($op) {
             '92' { Invoke-Task 'Acelerar inteligente' { Invoke-SmartSpeed } -Window }
@@ -10084,7 +10374,7 @@ while ($true) {
             '56' { Invoke-Task 'Clave de producto' { T-ProductKey } -Simple }
             '57' { Invoke-Task 'Programas instalados' { T-ProgramsList } -Simple }
             '90' { Invoke-Task 'Reiniciar en modo especial' { T-Reboot } -Simple }
-            '91' { T-WinTools }
+            '91' { Invoke-Task 'Herramientas de Windows' { T-WinTools } -Simple }
             '28' { Invoke-Task 'Compatibilidad con Windows 11' { T-Win11Check } -Simple }
             '58' { Invoke-Task 'Historial de fallos' { T-CrashHistory } -Simple }
             '73' { Invoke-Task 'Dispositivos con problemas' { T-Devices } -Simple }
@@ -10127,6 +10417,7 @@ while ($true) {
             }
         }
     } catch {
+        if (Test-Cancel) { Write-Log ('##### CANCELADA: opcion ' + $op + ' #####'); Close-ProgressWindow 'Cancelado'; Wait-Enter; return }
         # Un error inesperado ya no cierra el programa: se avisa y se vuelve al menu
         Write-Host ''
         Write-Host ('   Ocurrio un error inesperado: ' + $_.Exception.Message) -ForegroundColor Red
@@ -10135,5 +10426,59 @@ while ($true) {
         Close-ProgressWindow ('Error inesperado: ' + $_.Exception.Message)
         Wait-Enter
     }
+}
+
+# =====================================================================
+#   MENU PRINCIPAL
+# =====================================================================
+if ($global:GuiMode) {
+    try { Show-GuiMenu | Out-Null }
+    catch {
+        $global:GuiSalida = 'consola'
+        Write-Log ('[AVISO] Sin interfaz grafica, se usa el menu de consola: ' + $_.Exception.Message)
+        try { [void][MGWin]::ShowWindow([MGWin]::GetConsoleWindow(), 5) } catch {}
+    }
+    if ($global:GuiSalida -ne 'consola') { exit 0 }
+}
+try { $global:Before = Get-Snapshot } catch {}
+
+# Despues de un reinicio de "Dejar al 100%": seguir solo antes de mostrar el menu
+if ($global:Fix100Resume) {
+    try { Invoke-Task 'Dejar al 100%' { Invoke-FixTo100 -Resume } -Window }
+    catch { Write-Host ('   Error al continuar: ' + $_.Exception.Message) -ForegroundColor Red; Write-Log ('[ERROR] Continuar al 100: ' + $_.Exception.Message); Wait-Enter }
+}
+
+# Despues de reiniciar por "Acelerar inteligente": mostrar el resultado antes del menu
+if ($global:SpeedResume) {
+    try { Invoke-Task 'Acelerar inteligente' { Invoke-SmartSpeed -Resume } -Window }
+    catch { Write-Host ('   Error al continuar: ' + $_.Exception.Message) -ForegroundColor Red; Write-Log ('[ERROR] Continuar acelerar: ' + $_.Exception.Message); Wait-Enter }
+}
+
+while ($true) {
+    $global:GoMain = $false
+    Reset-Cancel
+    Show-Header
+    $S = Get-MenuSecciones
+    Write-Host ''
+    $mWidth = 100
+    try { $mWidth = $Host.UI.RawUI.WindowSize.Width } catch {}
+    $mK = 1; if ($mWidth -ge 150) { $mK = 3 } elseif ($mWidth -ge 100) { $mK = 2 }
+    $mCols = Split-MenuColumns $S $mK
+    $mCw = 60; if ($mK -eq 3) { $mCw = 50 } elseif ($mK -eq 2) { $mCw = 50 }
+    $mRows = 0; foreach ($mC in $mCols) { if ($mC.Count -gt $mRows) { $mRows = $mC.Count } }
+    for ($mI = 0; $mI -lt $mRows; $mI++) {
+        for ($mJ = 0; $mJ -lt $mCols.Count; $mJ++) {
+            $mCell = $null; if ($mI -lt $mCols[$mJ].Count) { $mCell = $mCols[$mJ][$mI] }
+            $mW = $mCw; if ($mJ -eq $mCols.Count - 1 -and $mK -gt 1) { $mW = $mCw - 1 }
+            Write-Cell $mCell $mW
+        }
+        Write-Host ''
+    }
+    Write-Host ''
+    Write-Host '   No sabes por donde empezar? Escribe 1 (Dejar al 100%): arregla y revisa todo solo.' -ForegroundColor Gray
+    if ($global:CtrlCOk) { Write-Host '   Ctrl+C durante una tarea la cancela y vuelve aqui (no cierra el programa).' -ForegroundColor DarkGray }
+    if ($global:OpcionUnica) { $op = [string]$global:OpcionUnica } else { $op = (Read-Host '   Escribe el numero y presiona ENTER').Trim() }
+    if (Test-Cancel) { continue }
+    Invoke-Opcion $op
     if ($global:OpcionUnica) { Wait-Enter; exit 0 }
 }

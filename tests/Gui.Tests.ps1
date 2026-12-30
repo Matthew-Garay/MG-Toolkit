@@ -1,6 +1,6 @@
 # Pruebas de la ventana principal: textos, descripciones del manual, busqueda y lista de opciones
 Import-MGFunctions @('Get-GuiTexto', 'ConvertTo-GuiTitulo', 'ConvertTo-GuiSeccion', 'ConvertTo-GuiClave', 'Get-GuiDescripciones',
-                     'Test-GuiDescRepetida', 'Get-OpcionesGui', 'Get-MenuSecciones', 'New-MI', 'New-MH')
+                     'Test-GuiDescRepetida', 'Get-OpcionesGui', 'Get-MenuSecciones', 'New-MI', 'New-MH', 'Get-GuiGuias')
 $manual = Join-Path (Split-Path -Parent $PSScriptRoot) 'MANUAL.md'
 
 Test-Case 'Acentos escritos como ~a ~n se convierten' {
@@ -47,4 +47,37 @@ Test-Case 'La ventana lista todas las opciones del menu menos las que son botone
     Assert-Equal 'Hacer todo' $ops[0].Seccion
     Assert-Equal 1 $ops[0].N
     foreach ($o in $ops) { Assert-True ($o.T -and ($o.T -creplace '\bSMART\b', '') -cnotmatch '[A-Z]{5,}') ('titulo en mayusculas: ' + $o.T) }   # SMART es sigla
+}
+
+# Ventana y consola separadas: la ventana corre las opciones dentro de si misma y la consola sigue igual
+Test-Case 'La ventana ejecuta cada opcion dentro de si misma: no abre cmd.exe ni otro proceso' {
+    $t = Get-MGFuncText 'Start-OpcionGui'
+    Assert-True ($t -notmatch 'cmd\.exe|Start-Process') 'Start-OpcionGui todavia abre otra consola'
+    Assert-True ($t -match 'Invoke-Opcion') 'Start-OpcionGui no usa Invoke-Opcion'
+}
+Test-Case 'Invoke-Opcion es el unico lugar donde viven las opciones (la consola y la ventana la comparten)' {
+    $t = Get-MGFuncText 'Invoke-Opcion'
+    Assert-True ($t -match 'switch \(\$op\)') 'Invoke-Opcion no contiene el switch de opciones'
+    Assert-True ($t -match "'91'") 'la opcion 91 no esta en Invoke-Opcion'
+}
+Test-Case 'Dentro de la ventana, escribir, preguntar y esperar no abren la consola' {
+    Assert-True ((Get-MGFuncText 'Write-Host') -match 'GuiInline') 'Write-Host no distingue la ventana'
+    Assert-True ((Get-MGFuncText 'Read-Host') -match 'Show-GuiEntrada') 'Read-Host no pregunta en la ventana'
+    Assert-True ((Get-MGFuncText 'Confirm-Action') -match 'Show-GuiDialogo') 'Confirm-Action no pregunta en la ventana'
+    Assert-True ((Get-MGFuncText 'Wait-Enter') -match 'Wait-GuiVolver') 'Wait-Enter no espera el boton Volver'
+}
+Test-Case 'Sin ventana (consola), Write-Host y Read-Host usan los cmdlets de siempre' {
+    $w = Get-MGFuncText 'Write-Host'; $r = Get-MGFuncText 'Read-Host'
+    Assert-True ($w -match [regex]::Escape('Microsoft.PowerShell.Utility\Write-Host')) 'Write-Host no llama al cmdlet original'
+    Assert-True ($r -match [regex]::Escape('Microsoft.PowerShell.Utility\Read-Host')) 'Read-Host no llama al cmdlet original'
+}
+Test-Case 'Modo guiado: cada paso es una opcion del menu y cada problema tiene pasos' {
+    $env:OPT_SELF = $global:BatPath
+    $nums = @(Get-OpcionesGui | ForEach-Object { [int]$_.N })
+    $guias = @(Get-GuiGuias)
+    Assert-True ($guias.Count -ge 4) ('solo ' + $guias.Count + ' problemas')
+    foreach ($g in $guias) {
+        Assert-True (@($g.Pasos).Count -ge 1) ('sin pasos: ' + $g.T)
+        foreach ($p in @($g.Pasos)) { Assert-True ($nums -contains [int]$p) ('el paso ' + $p + ' de "' + $g.T + '" no es una opcion visible del menu') }
+    }
 }
