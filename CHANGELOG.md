@@ -6,6 +6,7 @@
 - **Modo guiado en la ventana:** eliges un problema (PC lenta, poco espacio, virus, internet, Windows) y la guía explica cada paso antes de ejecutarlo. Cada paso se puede probar sin cambiar nada, ejecutar o saltar.
 - **Ventana:** se quitó la barra horizontal de la página de inicio, las tarjetas y textos se ajustan al ancho, y el pie ya no habla de ventanas aparte.
 - **Correcciones:** al arrancar ya no aparece un error de registro antes de que la ventana exista. Si se pulsa Volver mientras se imprime el resumen, el clic ya no se pierde.
+- **README:** reescrito con la misma estructura que el de Microsoft Office Installer: cabecera, instalación en tres opciones, modo guiado, requisitos, estructura del proyecto y preguntas frecuentes.
 
 - **Seguridad (fase 1):**
   - La tarea semanal (opción 85) ya no ejecuta una copia en `ProgramData\MGToolkit` si esa carpeta pertenece a otro usuario o si los usuarios normales pueden escribir en ella. Se arregla al programarla.
