@@ -1,16 +1,16 @@
-<p align="center">
-  <img src="docs/logo.svg" alt="MG Toolkit" width="96">
-</p>
+<div align="center">
 
-<h1 align="center">MG Toolkit</h1>
+<img src="docs/logo.svg" alt="MG Toolkit logo" width="96">
 
-<p align="center"><strong>Cleaning, repair and diagnostics for Windows in a single <code>.bat</code> file.</strong></p>
+# MG Toolkit
 
-<p align="center">
-  Window and console modes. Created by Matthew Garay.
-</p>
+**Cleaning, repair and diagnostics for Windows in a single <code>.bat</code> file.**
 
----
+Windows 10 &nbsp;·&nbsp; Window and console modes &nbsp;·&nbsp; Nothing to install &nbsp;·&nbsp; MIT License
+
+</div>
+
+<br>
 
 MG Toolkit collects the checks a support technician runs on a PC: cleaning, speed, Windows repair, malware and leftover software, backup, updates and diagnostics. Each tool shows what it will change before it runs, and most changes can be undone.
 
@@ -48,10 +48,24 @@ Press **Ctrl+C** in the console to cancel a running task.
 
 ## Requirements
 
-- Windows 10. It was tested on Windows 10 Pro (build 19045); Windows 11 and older versions have not been tested yet.
-- An administrator account. Most tools need it, and the program asks for permission when it starts.
-- PowerShell, which ships with Windows. There is nothing else to install.
-- An internet connection, only for Windows Update, installing programs and antivirus updates.
+<table>
+  <tr>
+    <td align="center" valign="top" width="56"><img src="assets/requirements/windows.svg" alt="" width="40" height="40"></td>
+    <td valign="top"><b>Windows 10</b><br><sub>Tested on Windows 10 Pro (build 19045). Windows 11 and older versions have not been tested yet.</sub></td>
+  </tr>
+  <tr>
+    <td align="center" valign="top" width="56"><img src="assets/requirements/admin.svg" alt="" width="40" height="40"></td>
+    <td valign="top"><b>Administrator account</b><br><sub>Most tools need it. The program asks for permission when it starts.</sub></td>
+  </tr>
+  <tr>
+    <td align="center" valign="top" width="56"><img src="assets/requirements/powershell.svg" alt="" width="40" height="40"></td>
+    <td valign="top"><b>PowerShell</b><br><sub>Included with Windows. There is nothing else to install.</sub></td>
+  </tr>
+  <tr>
+    <td align="center" valign="top" width="56"><img src="assets/requirements/network.svg" alt="" width="40" height="40"></td>
+    <td valign="top"><b>Internet connection</b><br><sub>Only for Windows Update, installing programs and antivirus updates.</sub></td>
+  </tr>
+</table>
 
 ## What's included
 
@@ -152,9 +166,19 @@ tests/                  Automated tests (run with Run-Tests.ps1)
 
 ## Contact
 
-- GitHub: [@Matthew-Garay](https://github.com/Matthew-Garay)
-- Issues: [github.com/Matthew-Garay/MG-Toolkit/issues](https://github.com/Matthew-Garay/MG-Toolkit/issues)
+<div align="center">
+
+<a href="https://github.com/Matthew-Garay" title="GitHub"><img src="assets/contact/github.svg" alt="GitHub" width="52" height="52"></a>&nbsp;&nbsp;&nbsp;&nbsp;<a href="https://www.linkedin.com/in/matthewgarayperez/" title="LinkedIn"><img src="assets/contact/linkedin.svg" alt="LinkedIn" width="52" height="52"></a>&nbsp;&nbsp;&nbsp;&nbsp;<a href="mailto:1911.garay.perez@gmail.com" title="Gmail"><img src="assets/contact/gmail.svg" alt="Gmail" width="52" height="52"></a>
+
+</div>
+
+<br>
 
 ---
 
-Version 2.7.0. Released under the [MIT License](LICENSE). Created by Matthew Garay.
+<div align="center">
+
+<sub><b>MG Toolkit</b> &nbsp;·&nbsp; Version 2.7.0 &nbsp;·&nbsp; <a href="LICENSE">MIT License</a></sub><br>
+<sub>Found a problem? <a href="https://github.com/Matthew-Garay/MG-Toolkit/issues">Open an issue</a>.</sub>
+
+</div>
