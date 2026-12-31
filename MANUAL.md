@@ -78,7 +78,9 @@ Cuando el programa pregunta, responde:
 - **1** **Dejar al 100%**: revisa, hace el mantenimiento completo, arregla cada pendiente, **reinicia solo y continúa al iniciar sesión** hasta que no quede nada que el software pueda arreglar (máximo 5 rondas). Después de cada reinicio hay 15 segundos para cancelar con la tecla `C`. Si se interrumpe, la opción 100 lo retoma donde se quedó. Incluye limpieza de navegadores y papelera, cierre de procesos innecesarios, los ajustes de velocidad de la opción 89 que no necesitan preguntar y el reinicio de servicios trabados
 - **92** **Acelerar inteligente**: revisa qué frena al equipo, propone un perfil (PC vieja, laptop o moderna) que puedes cambiar, aplica solo lo útil para ese perfil y muestra el antes y el después. Lo de hardware (SSD, RAM, pasta térmica, XMP en la BIOS) queda como recomendación. Puede reiniciar y medir el encendido solo. Todo se deshace con la opción **21**. Si hay **dos antivirus activos**, ofrece desinstalar el que no es de Microsoft (Defender se activa solo) y, si quedan restos, indica la herramienta oficial de limpieza del fabricante
 - Las opciones **1**, **3** y **92** muestran cada paso en vivo en la ventana; el botón **Cancelar** equivale a Ctrl+C. Las preguntas aparecen como cuadros dentro de la ventana (Sí, No o Sí a todo, o un campo de texto)
-- **2** Todo preguntando paso a paso · **3** Todo automático · **4** Solo revisar (no cambia nada)
+- **2** Todo preguntando: hace el mantenimiento completo y pregunta antes de cada paso (S = sí, N = no, T = sí a todo lo que queda)
+- **3** Todo automático: el mismo mantenimiento, sin preguntar nada; al final abre el informe
+- **4** Solo revisar: diagnóstico completo sin cambiar nada; abre el informe con la puntuación, la ficha técnica, la seguridad y el historial
 - Todos muestran una barra de progreso ("Paso 3 de 12") y terminan con un panel de **antes y después** en colores
 
 **Limpieza**
@@ -286,7 +288,7 @@ Es lo que se abre con doble clic en `MG Toolkit.bat`. Sigue el tema claro u oscu
 | Probar sin cambiar nada | Igual, en modo simulación (`--dry-run`): muestra lo que haría, sin aplicarlo. |
 | Pie | Carpeta de informes, este manual y **Menú de consola** (cierra la ventana y abre el menú de texto de siempre). |
 
-La ventana no duplica la lógica: cada herramienta es la misma opción del menú de consola. Las opciones 86 a 89 (simulación, informes, opciones avanzadas y manual) son botones de la ventana o solo existen en la consola.
+La ventana no duplica la lógica: cada herramienta es la misma opción del menú de consola. Las opciones 86, 87 y 89 (simulación, informes y manual) son botones de la ventana; **Opciones avanzadas** (88) se abre en su propia consola, como las demás.
 
 **La ventana y la consola son independientes.** La ventana nunca abre una consola para ejecutar una herramienta, y el menú de consola (`--consola`) no abre ventanas. Las dos formas usan las mismas opciones, pero cada una muestra y pregunta a su manera.
 
@@ -299,6 +301,13 @@ Para quien no sabe por dónde empezar. Eliges lo que le pasa al equipo y la vent
 - **Mi PC va lenta**, **Me queda poco espacio en el disco**, **Creo que tengo un virus**, **No hay internet o va muy lento**, **Windows o programas fallan** y **Solo quiero revisar, sin cambiar nada**.
 - Cada paso es una opción normal del menú, con su descripción de este manual. Antes de hacerlo puedes **probarlo sin cambiar nada**, **ejecutarlo** o **saltarlo**. Al terminar, la guía dice cuántos pasos hiciste.
 - Los pasos que cambian algo hacen las mismas preguntas de siempre (Sí, No, Sí a todo).
+
+### El menú de consola
+
+Se abre con doble clic en `MG Toolkit - Consola.bat`, con `--consola` o con el botón *Menú de consola* de la ventana. Tiene lo mismo que la ventana:
+
+- Debajo del título muestra el **último análisis** (puntuación y fecha) o avisa que el equipo todavía no se revisó.
+- Escribe el **número** de una opción y `ENTER`, o una **palabra** para buscar (*disco*, *virus*, *impresora*): lista las opciones que coinciden, con la misma explicación que muestra la ventana, y pide el número. La búsqueda no distingue acentos.
 
 ### Ejecutar una sola opción
 
